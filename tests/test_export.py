@@ -1,3 +1,4 @@
+import os
 import struct
 import sys
 import tempfile
@@ -70,7 +71,6 @@ class ExportTest(unittest.TestCase):
                 self.assertEqual(Project.parse(raw).patterns()[1]["notes"], 3)
 
     def test_relative_sample_is_resolved_from_source_even_when_cwd_has_a_copy(self):
-        from contextlib import chdir
         from test_transfer import note
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -81,11 +81,16 @@ class ExportTest(unittest.TestCase):
             (base / "Kick.wav").write_bytes(b"unrelated sample")
             path = srcdir / "Song.flp"
             p = project([channel(0, "Kick", sample="Kick.wav")], {1: (None, [note(0, 0)])})
-            with chdir(base), patch.object(export, "drag_dir", return_value=base / "out"):
-                single = export.write_preset(p, path, 0)
-                pattern, _ = export.write_pattern_preset(p, path, [1], 2, 3)
-                for preset in (single, pattern):
-                    self.assertEqual(Path(Project.load(preset).channels()[0]["sample"]), correct)
+            cwd = Path.cwd()
+            try:
+                os.chdir(base)
+                with patch.object(export, "drag_dir", return_value=base / "out"):
+                    single = export.write_preset(p, path, 0)
+                    pattern, _ = export.write_pattern_preset(p, path, [1], 2, 3)
+                    for preset in (single, pattern):
+                        self.assertEqual(Path(Project.load(preset).channels()[0]["sample"]), correct)
+            finally:
+                os.chdir(cwd)
 
     def test_preset_is_the_channel_block(self):
         src = source()

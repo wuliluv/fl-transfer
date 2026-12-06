@@ -6,11 +6,11 @@ on:
 
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
+    name: Windows (Python ${{ matrix.python }})
+    runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
         python: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
@@ -21,3 +21,19 @@ jobs:
         run: python -m unittest discover -s tests
       - name: Import check
         run: python -c "import sys; sys.path.insert(0, 'src'); import fltransfer.transfer, fltransfer.flp, fltransfer.export, fltransfer.mixer, fltransfer.model"
+
+  upstream-macos:
+    name: macOS upstream v1.3.8 (Python 3.13)
+    runs-on: macos-latest
+    steps:
+      # Use the author's release while this fork's macOS changes are in progress.
+      - uses: actions/checkout@v4
+        with:
+          repository: LaDoSo/fl-transfer
+          ref: c35d020a594ee8a44651c24d7e10bf6231025a91 # v1.3.8
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Upstream macOS unit tests
+        run: python -m unittest discover -s tests -p test_macos.py

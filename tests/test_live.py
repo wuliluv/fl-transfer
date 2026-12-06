@@ -3,7 +3,7 @@ import struct
 import sys
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile
@@ -18,13 +18,11 @@ from fltransfer.model import Source  # noqa: E402
 
 class LiveTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.root = Path(self.dir.name)
-        self.enterContext(mock.patch.object(live, "_memo_path", return_value=self.root / "targets.json"))
-        self.enterContext(mock.patch.object(live, "last_save_log", ""))
-
-    def tearDown(self):
-        self.dir.cleanup()
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        self.root = Path(contexts.enter_context(tempfile.TemporaryDirectory()))
+        contexts.enter_context(mock.patch.object(live, "_memo_path", return_value=self.root / "targets.json"))
+        contexts.enter_context(mock.patch.object(live, "last_save_log", ""))
 
     def test_refuses_other_file_types(self):
         for name in ("a.flp", "a.wav", "a"):
@@ -360,7 +358,7 @@ class LiveTest(unittest.TestCase):
             again = live.find_target(known=[str(path)])
             self.assertEqual((again.next_channel, again.next_pattern), (t.channels + 2, t.last_pattern + 2))
             live.remember_path(path)
-            self.assertEqual(live.find_target().path, str(path.resolve()))
+            self.assertTrue(os.path.samefile(live.find_target().path, path))
             with mock.patch.object(live, "fl_windows", return_value=[(1, 78, "Song.flp - FL Studio 2025")]):
                 self.assertEqual(live.find_target().added_channels, 0)      # FL was restarted: start over
             with mock.patch.object(live, "fl_windows", return_value=[(1, 77, "FL Studio 2025")]):
@@ -640,7 +638,7 @@ class LiveTest(unittest.TestCase):
             path.write_bytes(b"")
             spelled = str(path).replace(os.sep, "/")
             found = live._locate_target(None, (), (11, 22, f"{spelled} - FL Studio 2026"))
-            self.assertEqual(os.path.normcase(found.path), os.path.normcase(str(path.resolve())))
+            self.assertTrue(os.path.samefile(found.path, path))
             self.assertEqual(found.name, "target.flp")
 
     def test_window_check_compares_file_names_only(self):

@@ -3,6 +3,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -157,9 +158,11 @@ class GuiThreadTests(unittest.TestCase):
 
 class GuiInstallTests(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.object(live, "_memo_path", return_value=Path(folder) / "targets.json"))
-        self.enterContext(patch.object(live, "last_save_log", ""))
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        folder = contexts.enter_context(tempfile.TemporaryDirectory())
+        contexts.enter_context(patch.object(live, "_memo_path", return_value=Path(folder) / "targets.json"))
+        contexts.enter_context(patch.object(live, "last_save_log", ""))
 
     def test_manual_choice_is_validated_and_reused(self):
         with tempfile.TemporaryDirectory() as folder:

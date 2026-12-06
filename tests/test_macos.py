@@ -14,8 +14,9 @@ from test_transfer import channel, note, project, target  # noqa: E402
 
 class MacTest(unittest.TestCase):
     def setUp(self):
-        self.folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.root = Path(self.folder)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
 
     def test_custom_app_bundle_uses_its_metadata(self):
         app = self.root / "FL Renamed.app"
