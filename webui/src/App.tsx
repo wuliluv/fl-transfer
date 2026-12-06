@@ -57,7 +57,7 @@ export default function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [category, setCategory] = useState<Category>("all");
-  const [status, setStatus] = useState("选一张工程卡片，或者把 .flp / .zip 拖进这个窗口。");
+  const [status, setStatus] = useState("选一张工程卡片，或者点「打开工程…」挑一个文件。");
   const [tone, setTone] = useState<Tone>("info");
   const [busy, setBusy] = useState(false);
   const [target, setTarget] = useState<{
@@ -96,6 +96,27 @@ export default function App() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const openFile = useCallback(async () => {
+    if (!api) return;
+    setBusy(true);
+    say("选一个工程文件…");
+    const result = await api.open_file();
+    setBusy(false);
+    if (!result.ok) {
+      const problem = "error" in result ? result.error : undefined;
+      if (problem) say(problem, "warn");
+      else say(status);
+      return;
+    }
+    setOpened(result);
+    setSelected([]);
+    setView("clips");
+    setFilter("");
+    say(result.summary);
+    refresh();
+  }, [api, refresh, say, status]);
+
 
 
   const refreshTarget = useCallback(() => {
@@ -392,6 +413,9 @@ export default function App() {
           )}
         </div>
         <div className="acting">
+          <button className="ghost" onClick={openFile} disabled={busy} title="挑一个 .flp 或 .zip">
+            打开工程…
+          </button>
           <button
             className="ghost"
             onClick={toggleView}
@@ -444,11 +468,14 @@ export default function App() {
             <section className="band">
               <h2>
                 工程 <em>{projects.length}</em>
-                <button className="link" onClick={refresh}>
-                  重新扫描
-                </button>
               </h2>
               <div className="projects">
+                {projects.length === 0 && (
+                  <p className="empty-note">
+                    这里只放你打开过的工程。点上面的「打开工程…」挑一个 .flp 或 .zip，
+                    之后它就会留在这儿。
+                  </p>
+                )}
                 {projects.map((entry) => (
                   <GlassCard
                     key={entry.path}

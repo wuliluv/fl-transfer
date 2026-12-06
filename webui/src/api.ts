@@ -35,6 +35,7 @@ export interface Bridge {
   reveal(path: string): Promise<{ ok: boolean; error?: string }>;
   reveal_insert(number: number): Promise<{ ok: boolean; name?: string; path?: string; error?: string }>;
   pick_project(): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
+  open_file(): Promise<OpenedProject | { ok: false; error?: string }>;
   drag_cancel(): Promise<void>;
   drag_result(): Promise<SendResult | Record<string, never>>;
   window_minimize(): Promise<void>;
@@ -104,6 +105,7 @@ const fakeBridge: Bridge = {
   async reveal() { return { ok: true }; },
   async reveal_insert(number: number) { return { ok: true, name: `insert-${number}.fst` }; },
   async pick_project() { return { ok: false }; },
+  async open_file() { return { ok: false, error: "示例数据不能打开文件" }; },
   async drag_cancel() { return undefined; },
   async drag_result() { return {}; },
   async window_minimize() {},

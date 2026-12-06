@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 
 DRAG_THRESHOLD = 8          # how far the pointer has to travel before a press counts as a drag
 GA_ROOT = 2
+OPENED_PROJECTS_SETTING = "web_opened_projects"
 
 
 def _follow_pointer(stop: threading.Event) -> tuple[tuple[int, int] | None, bool]:
@@ -139,6 +140,8 @@ class Api:
 
     def __init__(self) -> None:
         self._source: model.Source | None = None
+        self._project_lock = threading.Lock()
+        self._session_projects: dict[str, str] = {}
         self._window = None
         self._exports: dict[str, str] = {}
         self._written: list[str] = []
@@ -172,6 +175,24 @@ class Api:
             live.set_setting("known_projects", known)
         return {"ok": True, "path": path, "name": os.path.basename(path)}
 
+    def open_file(self) -> dict:
+        """Pick a project file with the system dialog (drag-in is not available in a browser)."""
+        if self._window is None:
+            return {"ok": False, "error": "窗口还没准备好"}
+        try:
+            import webview
+
+            choice = {"allow_multiple": False,
+                      "file_types": ("FL Studio 工程 (*.flp;*.zip)", "所有文件 (*.*)")}
+            if self._source is not None:          # pywebview chokes on directory=None
+                choice["directory"] = str(Path(self._source.path).parent)
+            chosen = self._window.create_file_dialog(webview.OPEN_DIALOG, **choice)
+        except Exception as exc:                  # noqa: BLE001 - the dialog lives in the GUI layer
+            return {"ok": False, "error": f"打不开文件选择框：{exc}"}
+        if not chosen:
+            return {"ok": False}
+        return self.open(str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen))
+
     def pick_project(self) -> dict:
         """Ask for the file FL has open, for when its title names a project we have never seen."""
         if self._window is None:
@@ -197,19 +218,15 @@ class Api:
         return {"ok": True, "path": path, "name": os.path.basename(path)}
 
     def projects(self) -> list[dict]:
+        """List projects opened through FL Transfer's web window and projects with favorites."""
+        with self._project_lock:
+            open_path = self._source.path if self._source else ""
+            paths = _saved_opened_projects()
+            paths.update(self._session_projects)
         stars = load_favorites()
-        seen: list[str] = []
-        for path in model.recent_projects(25):
-            if path not in seen:
-                seen.append(path)
         for fav in stars:
-            if fav.path not in seen:
-                seen.append(fav.path)
-        if self._source is not None and self._source.path not in seen:
-            seen.append(self._source.path)
-        out = []
-        for path in seen:
-            out.append(_project(path, stars, self._source.path if self._source else ""))
+            paths.setdefault(_project_key(fav.path), fav.path)
+        out = [_project(path, stars, open_path) for path in paths.values()]
         out.sort(key=lambda p: (-p["mtime"], p["name"].casefold()))
         return out
 
@@ -224,23 +241,30 @@ class Api:
     # ------------------------------------------------------------------- project
     def current(self) -> dict:
         """What is already open on this side (``fltransfer web some.flp`` opens one early)."""
-        if self._source is None:
+        source = self._source
+        if source is None:
             return {"ok": False}
         try:
-            return self._opened()
+            return self._opened(source)
         except (TransferError, OSError) as exc:
             return {"ok": False, "error": str(exc)}
 
     def open(self, path: str) -> dict:
         try:
-            self._source = model.Source(path)
-            return self._opened()
+            source = model.Source(os.path.abspath(path))
+            opened = self._opened(source)
         except (TransferError, FLPError, OSError, zipfile.BadZipFile) as exc:
             return {"ok": False, "error": _readable(path, exc)}
+        with self._project_lock:
+            saved = _saved_opened_projects()
+            self._session_projects[_project_key(source.path)] = source.path
+            history = {**saved, **self._session_projects}
+            if history != saved:
+                live.set_setting(OPENED_PROJECTS_SETTING, list(history.values()))
+            self._source = source
+        return opened
 
-    def _opened(self) -> dict:
-        assert self._source is not None
-        src = self._source
+    def _opened(self, src: model.Source) -> dict:
         clips = src.clips()
         stars = load_favorites()
         auto = {f"c{iid}" for iid, c in src.channels.items() if c["type"] == model.AUTOMATION}
@@ -486,17 +510,29 @@ class Api:
             self._window.destroy()
 
 
+def _project_key(path: str) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _saved_opened_projects() -> dict[str, str]:
+    paths = live.setting(OPENED_PROJECTS_SETTING, [])
+    if not isinstance(paths, list):
+        return {}
+    return {_project_key(path): path for path in paths if isinstance(path, str) and os.path.isabs(path)}
+
+
 def _project(path: str, stars: list[Favorite], open_path: str) -> dict:
+    key = _project_key(path)
     entry = {"path": path, "name": os.path.basename(path), "folder": os.path.dirname(path),
              "size": 0, "mtime": 0.0, "missing": False, "stars": 0,
-             "open": bool(open_path) and os.path.normcase(open_path) == os.path.normcase(path)}
+             "open": bool(open_path) and _project_key(open_path) == key}
     try:
         st = os.stat(path)
         entry["size"] = st.st_size
         entry["mtime"] = st.st_mtime
     except OSError:
         entry["missing"] = True
-    entry["stars"] = sum(1 for fav in stars if os.path.normcase(fav.path) == os.path.normcase(path))
+    entry["stars"] = sum(1 for fav in stars if _project_key(fav.path) == key)
     return entry
 
 
@@ -510,8 +546,8 @@ def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: boo
     flat: list[int] = []
     for start, length, key, _iid in clip.notes:
         flat.extend((int(start), int(length), int(key)))
-    starred = any(fav.key == clip.key and os.path.normcase(fav.path) == os.path.normcase(project)
-                  for fav in stars)
+    project_key = _project_key(project)
+    starred = any(fav.key == clip.key and _project_key(fav.path) == project_key for fav in stars)
     return {"key": clip.key, "kind": clip.kind, "name": clip.name, "detail": clip.detail,
             "color": list(clip.color) if clip.color else None, "enabled": clip.enabled,
             "whyNot": clip.why_not, "notes": flat, "length": clip.length, "automation": automation,
