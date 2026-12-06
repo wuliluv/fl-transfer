@@ -12,9 +12,9 @@ The original author's English edition is available on the [upstream en branch](h
 
 ## macOS
 
-安装包面向 macOS 14 及以上。Apple 芯片使用 `FL-Transfer-1.3.8-macos-arm64.zip`，Intel 使用 `FL-Transfer-1.3.8-macos-x86_64.zip`。解压后将 `FL Transfer.app` 拖到「应用程序」。有关 Finder 拖放、试听、Layer 随 Pattern 导入和辅助功能权限，见 [macOS 使用说明](packaging/USER_GUIDE_MAC.txt)。
+暂不支持。
 
-可在 Windows 或 Mac 上重新打包。使用 Python 3.13 和 Zig 0.15.2，运行 `python packaging/build_macos.py`。脚本下载对应架构的 Python 运行时并校验 SHA-256。`--arch` 可单独构建一种架构，`--rcodesign` 可指定用于应用临时签名的 `rcodesign` 路径。
+可在 Windows 上重新打包。使用 Python 3.13 和 Zig 0.15.2，运行 `python packaging/build_macos.py`。脚本下载对应架构的 Python 运行时并校验 SHA-256。`--arch` 可单独构建一种架构，`--rcodesign` 可指定用于应用临时签名的 `rcodesign` 路径。
 
 ## 窗口
 
