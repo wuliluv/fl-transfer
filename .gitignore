@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+# build output and local tools
+release/
+_tools/
+# local scratch, not part of the tool
+_work/
+saved-session/
+_backup_manifest.json
+_o.txt
+PLAN.md
+
+webui/node_modules/
+webui/dist/
+
+# 混音台预设导出目录（点「全部存成 .fst」时生成）
+混音台预设/
+.e2e/

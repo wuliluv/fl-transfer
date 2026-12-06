@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fl-transfer"
+dynamic = ["version"]
+description = "Copy sampler channels, plugin channels and patterns between FL Studio projects"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "LaDoSo" }]
+keywords = ["flstudio", "flp", "music", "daw"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# The window drags files out of itself through tkinterdnd2. A copy ships in vendor/, so this is only
+# needed when the package is installed instead of run from a checkout.
+dnd = ["tkinterdnd2>=0.4"]
+# The cards are drawn as real glass (refracted backdrop, Fresnel rim). Without numpy the window
+# still works, it just paints flat cards instead.
+# `fltransfer web` shows the same cards in a WebView2 window; needs pywebview and a built webui/dist.
+web = ["pywebview>=5.0"]
+# macOS only: talking to FL Studio and playing samples goes through pyobjc.
+macos = [
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+fltransfer = "fltransfer.__main__:main"
+
+[project.gui-scripts]
+fl-transfer = "fltransfer.gui:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "fltransfer.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# Only the checks that point at real mistakes; the code is written in its own style on purpose.
+select = ["F", "E9", "B", "I"]
+ignore = ["B008"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false
+files = ["src/fltransfer"]

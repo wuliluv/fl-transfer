@@ -1,0 +1,138 @@
+import type { ExportResult,  FavoriteView, OpenedProject, ProjectView, SendResult, WaveView } from "./types";
+
+/** Keeps a burst of calls (one waveform per sample) from waking every thread at once. */
+const slots: { active: number; waiting: (() => void)[] } = { active: 0, waiting: [] };
+
+export function withLimit<T>(work: () => Promise<T>, max = 4): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      slots.active += 1;
+      work()
+        .then(resolve, reject)
+        .finally(() => {
+          slots.active -= 1;
+          const next = slots.waiting.shift();
+          if (next) next();
+        });
+    };
+    if (slots.active < max) run();
+    else slots.waiting.push(run);
+  });
+}
+
+export interface Bridge {
+  projects(): Promise<ProjectView[]>;
+  favorites(): Promise<FavoriteView[]>;
+  current(): Promise<OpenedProject>;
+  open(path: string): Promise<OpenedProject>;
+  wave(sample: string): Promise<WaveView | null>;
+  star(key: string): Promise<boolean>;
+  target(): Promise<{ running: boolean; target: null | { name: string; channels: number; nextChannel: number; nextPattern: number; pid: number } }>;
+  send(keys: string[], midiOnly?: boolean, saveFirst?: boolean): Promise<SendResult>;
+  merge(keys: string[], midiOnly?: boolean): Promise<SendResult>;
+  drag_begin(key: string): Promise<SendResult>;
+  export_inserts(): Promise<ExportResult>;
+  reveal(path: string): Promise<{ ok: boolean; error?: string }>;
+  reveal_insert(number: number): Promise<{ ok: boolean; name?: string; path?: string; error?: string }>;
+  pick_project(): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
+  drag_cancel(): Promise<void>;
+  drag_result(): Promise<SendResult | Record<string, never>>;
+  window_minimize(): Promise<void>;
+  window_toggle_maximize(): Promise<string>;
+  window_close(): Promise<void>;
+}
+
+declare global {
+  interface Window {
+    pywebview?: { api: Bridge };
+  }
+}
+
+const fakeProject: OpenedProject = {
+  ok: true,
+  path: "C:/fake/demo.flp",
+  name: "demo.flp",
+  summary: "FL 26.1.0 · 24 个通道 · 6 个 Pattern",
+  channelCount: 24,
+  patternCount: 6,
+  clips: [
+    ...["Intro Lead", "Keys Lead", "Piano Lead", "Vox Lead", "Square Lead", "Soul Lead"].map((name, i) => ({
+      key: `p${i + 1}`, kind: "pattern" as const, name, detail: `${12 + i * 17} 个音符 · Lead`,
+      color: [150, 62, 62] as [number, number, number], enabled: true, whyNot: "",
+      notes: Array.from({ length: 40 }, (_, n) => [n * 96, 48, 48 + ((n * 7) % 22)]).flat(),
+      length: 384, automation: false, sample: "", sampleName: "", starred: i === 1,
+    })),
+    ...["Kick", "808 Bass", "Pluck"].map((name, i) => ({
+      key: `c${i}`, kind: "audio" as const, name, detail: "1.8 秒",
+      color: [70, 92, 150] as [number, number, number], enabled: true, whyNot: "",
+      notes: [], length: 0, automation: false, sample: `C:/fake/${name}.wav`, sampleName: `${name}.wav`,
+      starred: false,
+    })),
+  ],
+  mixer: [
+    { number: 0, name: "Master", label: "Master", channels: 12, detail: "2 个效果器 · Fruity Soft Clipper → Fruity Limiter",
+      slots: [{ index: 0, label: "Fruity Soft Clipper" }, { index: 1, label: "Fruity Limiter" }] },
+    { number: 1, name: "Drums", label: "Drums", channels: 4, detail: "1 个效果器 · Fruity Parametric EQ 2",
+      slots: [{ index: 0, label: "Fruity Parametric EQ 2" }] },
+    { number: 2, name: "", label: "Insert 2", channels: 0, detail: "没有效果器", slots: [] },
+  ],
+};
+
+const fakeBridge: Bridge = {
+  async projects() {
+    return Array.from({ length: 8 }, (_, i) => ({
+      path: `C:/fake/project${i}.flp`, name: `project${i}.flp`, folder: "C:/fake",
+      size: 400_000 + i * 91_000, mtime: Date.now() / 1000 - i * 172_800,
+      missing: false, stars: i === 2 ? 1 : 0, open: i === 0,
+    }));
+  },
+  async favorites() {
+    return [{ path: "C:/fake/project2.flp", key: "p2", name: "Keys Lead", kind: "pattern",
+              project: "project2.flp", isPattern: true, label: "Pattern · Keys Lead", exists: true }];
+  },
+  async open() { return fakeProject; },
+  async current() { return fakeProject; },
+  async wave() {
+    return { columns: Array.from({ length: 320 }, (_, i) => [Math.sin(i / 9) * 0.6, Math.cos(i / 7) * 0.8]).flat(), seconds: 1.8 };
+  },
+  async star() { return true; },
+  async target() { return { running: true, target: { name: "demo.flp", channels: 27, nextChannel: 27, nextPattern: 12, pid: 1 } }; },
+  async send(keys) { return { ok: true, files: keys.map((k) => `${k}.fst`) }; },
+  async merge() { return { ok: true, path: "C:/fake/out.flp", channels: 3, patterns: 2, missing: [] }; },
+  async drag_begin(key) { return { ok: true, files: [`${key}.fst`] }; },
+  async export_inserts() { return { ok: true, folder: "/tmp/mixer", count: 3, failures: [] }; },
+  async reveal() { return { ok: true }; },
+  async reveal_insert(number: number) { return { ok: true, name: `insert-${number}.fst` }; },
+  async pick_project() { return { ok: false }; },
+  async drag_cancel() { return undefined; },
+  async drag_result() { return {}; },
+  async window_minimize() {},
+  async window_toggle_maximize() { return "maximized"; },
+  async window_close() {},
+};
+
+/**
+ * pywebview fills `window.pywebview.api` asynchronously and announces it with a
+ * `pywebviewready` event; the object can exist before its methods do. In a plain browser
+ * (`pnpm dev`) none of that happens, so fall back to sample data after a moment.
+ */
+export function bridge(): Promise<Bridge> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let settled = false;
+    const finish = (api: Bridge) => {
+      if (settled) return;
+      settled = true;
+      resolve(api);
+    };
+    const check = () => {
+      if (settled) return;
+      const api = window.pywebview?.api;
+      if (api && typeof (api as Bridge).projects === "function") finish(api);
+      else if (!("pywebview" in window) && Date.now() - started > 800) finish(fakeBridge);
+      else setTimeout(check, 40);
+    };
+    window.addEventListener("pywebviewready", check);
+    check();
+  });
+}

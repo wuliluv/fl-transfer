@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FL Transfer</title>
+    <script>
+      // A window with no console: anything that throws lands on the page instead.
+      const show = (text) => {
+        const box = document.createElement("pre");
+        box.style.cssText =
+          "position:fixed;inset:0;margin:0;padding:14px;overflow:auto;background:#160b0b;color:#ff9a8a;" +
+          "font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;z-index:99";
+        box.textContent = text;
+        document.addEventListener("DOMContentLoaded", () => document.body.appendChild(box));
+        if (document.body) document.body.appendChild(box);
+      };
+      window.addEventListener("error", (event) => show(`${event.message}\n${(event.error && event.error.stack) || ""}`));
+      window.addEventListener("unhandledrejection", (event) => {
+        const reason = event.reason;
+        show(`unhandled rejection: ${reason && (reason.stack || reason.message || reason)}`);
+      });
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

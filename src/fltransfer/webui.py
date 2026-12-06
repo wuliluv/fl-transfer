@@ -1,0 +1,551 @@
+"""The web window: the same transfer engine, drawn by a browser page.
+
+The page lives in ``webui/`` (React + the LiquidGlass component); ``webui/dist`` is
+built once and shipped inside the package. pywebview puts it in a native window and
+:class:`Api` is the only bridge — every method returns plain JSON, so the page keeps
+no rules of its own about what can be sent.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import functools
+import http.server
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import zipfile
+from ctypes import wintypes
+from pathlib import Path
+
+from . import export, flp, live, mixer, model, peaks
+from .flp import FLPError
+from .favorites import Favorite
+from .favorites import load as load_favorites
+from .favorites import toggle as toggle_favorite
+from .transfer import TransferError
+
+HERE = Path(__file__).resolve().parent
+
+DRAG_THRESHOLD = 8          # how far the pointer has to travel before a press counts as a drag
+GA_ROOT = 2
+
+
+def _follow_pointer(stop: threading.Event) -> tuple[tuple[int, int] | None, bool]:
+    """Follow the held mouse button until it is released.
+
+    Returns ``(None, False)`` when it was a plain click (no travel), otherwise the point it
+    was released at and whether that point sits on an FL Studio window.
+
+    The button state is read asynchronously and an injected press can be missed for the first
+    few milliseconds, so a pointer that has travelled and then stopped moving counts as let go.
+    """
+    if sys.platform != "win32":
+        return None, False
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    point = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(point))
+    start = (point.x, point.y)
+    last, moving = start, time.monotonic()
+    travelled = held = False
+    while not stop.is_set():
+        time.sleep(0.03)
+        user32.GetCursorPos(ctypes.byref(point))
+        spot = (point.x, point.y)
+        now = time.monotonic()
+        if abs(spot[0] - last[0]) + abs(spot[1] - last[1]) > 3:
+            last, moving = spot, now
+            if abs(spot[0] - start[0]) + abs(spot[1] - start[1]) > DRAG_THRESHOLD:
+                travelled = True
+        if user32.GetAsyncKeyState(0x01) & 0x8000:
+            held = True
+            continue
+        if not (held or (travelled and now - moving > 0.25)):   # still waiting for the press
+            continue
+        if not travelled:
+            return None, False
+        over = _over_fl(user32, point)
+        if not over and _over_self(user32, point):
+            return None, False               # let go inside the window: a cancel, not an error
+        if not (held or over):               # a pause in mid-air is not a release
+            continue
+        return spot, over
+    return None, False
+
+
+def _root_at(user32, point) -> int:
+    """The top-level window under a screen point, or 0 when there is none."""
+    hwnd = user32.WindowFromPoint(point)
+    if not hwnd:
+        return 0
+    return user32.GetAncestor(hwnd, GA_ROOT) or hwnd
+
+
+def _over_fl(user32, point) -> bool:
+    """Whether a screen point falls anywhere inside an FL Studio main window."""
+    root = _root_at(user32, point)
+    if not root:
+        return False
+    try:
+        return any(window[0] == root for window in live.fl_windows())
+    except Exception:
+        return False
+
+
+def _over_self(user32, point) -> bool:
+    """Whether the point is over this program's own window: letting go there is a cancel."""
+    root = _root_at(user32, point)
+    if not root:
+        return False
+    owner = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(root, ctypes.byref(owner))
+    return owner.value == os.getpid()
+
+
+def dist_dir() -> Path:
+    """Where the built page lives: next to the package, or inside the frozen app."""
+    frozen = getattr(sys, "_MEIPASS", None)
+    if frozen:
+        return Path(frozen) / "webui"
+    return HERE.parent.parent / "webui" / "dist"
+
+
+def _readable(path: str, exc: Exception) -> str:
+    """Turn the usual read failures into something worth showing under the cards."""
+    name = os.path.basename(path)
+    if isinstance(exc, FileNotFoundError):
+        return f"找不到 {name}：它可能被移动或删掉了。"
+    if isinstance(exc, PermissionError):
+        return f"没有权限读 {name}。"
+    if isinstance(exc, FLPError):
+        text = str(exc)
+        if "missing FLhd" in text:
+            return (f"{name} 里没有 .flp 工程数据。FL 的「保存为 ZIP」工程包里会带一份 .flp；"
+                    "只有音频的压缩包读不了。")
+        return text
+    if isinstance(exc, zipfile.BadZipFile):
+        return f"{name} 不是完整的 ZIP（可能没下完或者损坏了）。"
+    return f"读不了 {name}：{exc}"
+
+
+class Api:
+    """Everything the page can ask for. Return values must survive ``json.dumps``."""
+
+    def __init__(self) -> None:
+        self._source: model.Source | None = None
+        self._window = None
+        self._exports: dict[str, str] = {}
+        self._written: list[str] = []
+        self._writtenFor = ""
+
+    # ---------------------------------------------------------------- projects
+    def _known(self) -> tuple[str, ...]:
+        """Paths the page has seen, so a bare file name in FL's title can be matched."""
+        paths: list[str] = []
+        if self._source is not None:
+            paths.append(self._source.path)
+        for fav in load_favorites():
+            paths.append(fav.path)
+        paths.extend(model.recent_projects(60))
+        paths.extend(live.setting("known_projects", []) or [])   # picked by hand, once per project
+        return tuple(dict.fromkeys(paths))
+
+    def pin_project(self, path: str) -> dict:
+        """Remember which file FL has open, so its channel count can be read before a send."""
+        windows = live.fl_windows()
+        if not windows:
+            return {"ok": False, "error": "FL Studio 没有在运行。先在 FL 里打开工程，再拖过去。"}
+        name = live.title_project(windows[0][2]) or ""
+        if not os.path.isfile(path):
+            return {"ok": False, "error": f"找不到 {path}"}
+        if name and os.path.basename(path).lower() != name.lower():
+            return {"ok": False, "error": f"{os.path.basename(path)} 不是 FL 里开着的那份（{name}）。"}
+        known = list(live.setting("known_projects", []) or [])
+        if path not in known:
+            known.append(path)
+            live.set_setting("known_projects", known)
+        return {"ok": True, "path": path, "name": os.path.basename(path)}
+
+    def pick_project(self) -> dict:
+        """Ask for the file FL has open, for when its title names a project we have never seen."""
+        if self._window is None:
+            return {"ok": False, "error": "窗口还没准备好"}
+        windows = live.fl_windows()
+        if not windows:
+            return {"ok": False, "error": "FL Studio 没有在运行。先在 FL 里打开工程，再拖过去。"}
+        name = live.title_project(windows[0][2]) or ""
+        import webview
+
+        chosen = self._window.create_file_dialog(
+            webview.OPEN_DIALOG, allow_multiple=False,
+            file_types=("FL Studio 工程 (*.flp;*.zip)", "所有文件 (*.*)"))
+        if not chosen:
+            return {"ok": False}
+        path = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        if name and os.path.basename(path).lower() != name.lower():
+            return {"ok": False, "error": f"选的不是 FL 里开着的那份（{name}）"}
+        known = list(live.setting("known_projects", []) or [])
+        if path not in known:
+            known.append(path)
+            live.set_setting("known_projects", known)
+        return {"ok": True, "path": path, "name": os.path.basename(path)}
+
+    def projects(self) -> list[dict]:
+        stars = load_favorites()
+        seen: list[str] = []
+        for path in model.recent_projects(25):
+            if path not in seen:
+                seen.append(path)
+        for fav in stars:
+            if fav.path not in seen:
+                seen.append(fav.path)
+        if self._source is not None and self._source.path not in seen:
+            seen.append(self._source.path)
+        out = []
+        for path in seen:
+            out.append(_project(path, stars, self._source.path if self._source else ""))
+        out.sort(key=lambda p: (-p["mtime"], p["name"].casefold()))
+        return out
+
+    def favorites(self) -> list[dict]:
+        out = []
+        for fav in load_favorites():
+            out.append({"path": fav.path, "key": fav.key, "name": fav.name, "kind": fav.kind,
+                        "project": fav.project, "isPattern": fav.is_pattern, "label": fav.label,
+                        "exists": os.path.isfile(fav.path)})
+        return out
+
+    # ------------------------------------------------------------------- project
+    def current(self) -> dict:
+        """What is already open on this side (``fltransfer web some.flp`` opens one early)."""
+        if self._source is None:
+            return {"ok": False}
+        try:
+            return self._opened()
+        except (TransferError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def open(self, path: str) -> dict:
+        try:
+            self._source = model.Source(path)
+            return self._opened()
+        except (TransferError, FLPError, OSError, zipfile.BadZipFile) as exc:
+            return {"ok": False, "error": _readable(path, exc)}
+
+    def _opened(self) -> dict:
+        assert self._source is not None
+        src = self._source
+        clips = src.clips()
+        stars = load_favorites()
+        auto = {f"c{iid}" for iid, c in src.channels.items() if c["type"] == model.AUTOMATION}
+        return {"ok": True, "path": src.path, "name": os.path.basename(src.path),
+                "summary": src.summary(), "channelCount": len(src.channels),
+                "patternCount": len(src.patterns),
+                "clips": [_clip(c, stars, src.path, c.key in auto) for c in clips],
+                "mixer": [_insert(i) for i in src.mixer]}
+
+    def wave(self, sample: str) -> dict | None:
+        wave = peaks.read(sample, 320) if sample else None
+        if wave is None:
+            return None
+        flat: list[float] = []
+        for low, high in wave.columns:
+            flat.append(round(low, 4))
+            flat.append(round(high, 4))
+        return {"columns": flat, "seconds": wave.seconds}
+
+    # ------------------------------------------------------------------ favorites
+    def star(self, key: str) -> bool:
+        """收藏/取消收藏一张卡片。名字和类型从卡片本身取，收藏列表里才知道它是什么。"""
+        if self._source is None:
+            return False
+        for clip in self._source.clips():
+            if clip.key == key:
+                kind = "pattern" if clip.kind == "pattern" else "channel"
+                return bool(toggle_favorite(self._source.path, key, clip.name, kind))
+        return False
+
+    # -------------------------------------------------------------------- sending
+    @staticmethod
+    def _is_pattern(key: str) -> bool:
+        return key.startswith("p")
+
+    def target(self) -> dict:
+        try:
+            target = live.find_target(known=self._known())
+        except live.TargetUnknown as exc:
+            return {"running": True, "target": None, "error": str(exc), "needPath": exc.name or ""}
+        except live.LiveError as exc:
+            return {"running": bool(live.fl_running()), "target": None, "error": str(exc)}
+        return {"running": True, "target": {"name": target.name, "channels": target.channels,
+                                            "nextChannel": target.next_channel,
+                                            "nextPattern": target.next_pattern,
+                                            "pid": target.pid}}
+
+    def send(self, keys: list[str], midi_only: bool = False, save_first: bool = False) -> dict:
+        return self._deliver(keys, midi_only=midi_only, save_first=save_first)
+
+    def _deliver(self, keys: list[str], midi_only: bool = False, save_first: bool = False) -> dict:
+        if self._source is None:
+            return {"ok": False, "error": "先选一个工程"}
+        # A mixer insert travels as a preset FL loads into whichever insert is selected, so it needs
+        # no channel count and no saved project — only a running FL.  Everything else does.
+        if keys and all(k.startswith("i") for k in keys):
+            if not live.fl_running():
+                return {"ok": False, "error": "FL Studio 没有在运行。先在 FL 里打开工程，再拖过去。"}
+            lines = []
+            for path, _, _ in self._source.send_plan(keys):
+                live.record_send_log(f"准备交给 FL = {path.name}（混音台轨道）")
+                live.send(path, wait=True)
+                lines.append(path.name)
+            return {"ok": True, "files": lines}
+        # A Pattern's notes carry the channel numbers FL will give the new channels, so the count
+        # has to come from the file on disk: saving FL first is the only way to know it.
+        wants_pattern = any(self._is_pattern(k) for k in keys)
+        try:
+            if wants_pattern and not save_first:
+                target = live.find_target(known=self._known(), save=True)
+            else:
+                target = live.find_target(known=self._known(), save=save_first)
+            if target.unsure:
+                return {"ok": False, "error": "FL 里这个工程的通道数不确定（有东西进了 FL 但没被记录）。"
+                                               "先在 FL 里保存一次，再发送 Pattern。"}
+            plan = self._source.send_plan(keys, target, midi_only=midi_only)
+            lines = []
+            for path, channels, patterns in plan:
+                live.record_send_log(f"准备交给 FL = {path.name}（{channels} 个通道，{patterns} 个 Pattern）")
+                live.send(path, wait=True)
+                target.sent(channels, patterns)
+                lines.append(path.name)
+            return {"ok": True, "files": lines, "channels": target.channels,
+                    "nextChannel": target.next_channel, "nextPattern": target.next_pattern}
+        except live.TargetUnknown as exc:
+            return {"ok": False, "error": str(exc), "needPath": exc.name or ""}
+        except (TransferError, live.LiveError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ---------------------------------------------------------------- dragging onto FL
+    def drag_begin(self, key: str) -> dict:
+        """A card is being pulled out: hand the file to a real OS drag.
+
+        A browser cannot start one itself, so the page reports the press and this side runs an
+        OLE drag loop while the button is still down -- the pointer then decides where the file
+        lands (FL Studio routes a preset to the mixer insert under it).  Where OLE is not
+        available the older "watch the pointer, send on release" path takes over.
+        """
+        if self._source is None:
+            return {"ok": False, "error": "先选一个工程"}
+        self._drag_cancel()
+        self._drop = {}
+        stop = threading.Event()
+        self._drag = (key, stop)
+        worker = self._watch_drop
+        threading.Thread(target=worker, args=(key, stop), daemon=True,
+                         name="fltransfer-drop").start()
+        return {"ok": True, "key": key}
+
+    def drag_cancel(self) -> None:
+        """The pointer was released inside the window: nothing was dropped."""
+        self._drag_cancel()
+
+    def drag_result(self) -> dict:
+        """What became of the last drag, empty while it is still in flight."""
+        return dict(getattr(self, "_drop", {}) or {})
+
+    def _drag_cancel(self) -> None:
+        drag = getattr(self, "_drag", None)
+        if drag is not None:
+            drag[1].set()
+            self._drag = None
+
+    def _watch_drop(self, key: str, stop: threading.Event) -> None:
+        point, over_fl = _follow_pointer(stop)
+        if point is None:
+            return                                  # a click, not a drag: say nothing
+        if not over_fl:
+            self._drop = {"ok": False, "error": "松开的地方不是 FL Studio 窗口，这次没有发送。"}
+            return
+        try:
+            self._drop = self._deliver([key])
+        except Exception as exc:                   # never leave the page waiting on an empty dict
+            import traceback
+
+            traceback.print_exc()
+            self._drop = {"ok": False, "error": f"发送没有完成：{exc}"}
+
+    def export_inserts(self) -> dict:
+        """Write every insert of the open project to its own .fst, next to the program."""
+        if self._source is None:
+            return {"ok": False, "error": "先选一个工程"}
+        try:
+            where, written, failures, reused = export.export_inserts(
+                self._source.project, self._source.path)
+        except (TransferError, OSError, flp.FLPError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self._exports = {f.name: str(f) for f in written}
+        self._written = [str(f) for f in written]
+        self._writtenFor = str(self._source.path)
+        return {"ok": bool(written), "folder": str(where), "count": len(written),
+                "reused": reused, "failures": list(failures),
+                "error": "" if written else "没有可导出的混音台轨道"}
+
+    def reveal_insert(self, number: int) -> dict:
+        """Select one insert's .fst in Explorer, writing the presets first if they are not there."""
+        if self._source is None:
+            return {"ok": False, "error": "先选一个工程"}
+        if getattr(self, "_writtenFor", "") != str(self._source.path) or not getattr(self, "_written", []):
+            made = self.export_inserts()
+            if not made.get("ok"):
+                return made
+        paths = getattr(self, "_written", [])
+        if not 0 <= int(number) < len(paths):
+            return {"ok": False, "error": "这条轨道没有对应的预设文件"}
+        target = Path(paths[int(number)])
+        try:
+            subprocess.Popen(["explorer", "/select,", str(target)])          # noqa: S603 - fixed args
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "path": str(target), "name": target.name}
+
+    def reveal(self, path: str) -> dict:
+        """Open a folder in Explorer so the files can be dragged straight into FL."""
+        try:
+            os.startfile(path)                    # noqa: S606 - the user asked to see this folder
+        except (OSError, AttributeError) as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True}
+
+    def merge(self, keys: list[str], midi_only: bool = False) -> dict:
+        if self._source is None:
+            return {"ok": False, "error": "先选一个工程"}
+        try:
+            import webview
+
+            chosen = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, directory=str(Path(self._source.path).parent),
+                allow_multiple=False, file_types=("FL Studio 工程 (*.flp)", "所有文件 (*.*)"))
+            if not chosen:
+                return {"ok": False, "error": "没有选择工程"}
+            out, report = self._source.merge_into(str(chosen[0]), keys, midi_only=midi_only)
+            return {"ok": True, "path": str(out), "channels": len(report.channels),
+                    "patterns": len(report.patterns),
+                    "missing": list(report.missing_samples)}
+        except (TransferError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ------------------------------------------------------------------ the window
+    def window_minimize(self) -> None:
+        if self._window is not None:
+            self._window.minimize()
+
+    @staticmethod
+    def _work_area() -> tuple[int, int, int, int]:
+        """The part of the screen the taskbar leaves free, in window pixels; zeros if unknown."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
+        except Exception:
+            pass
+        return 0, 0, 0, 0
+
+    def window_toggle_maximize(self) -> str:
+        """Fill the work area (a frameless window would otherwise cover the taskbar)."""
+        window = self._window
+        if window is None:
+            return "normal"
+        if getattr(self, "_maxed", False):
+            left, top, width, height = self._restore_to
+            window.move(left, top)
+            window.resize(width, height)
+            self._maxed = False
+            return "normal"
+        area = self._work_area()
+        if not area[2] or not area[3]:
+            window.maximize()          # macOS and anything without a work area
+            self._maxed = True
+            return "maximized"
+        self._restore_to = (window.x, window.y, window.width, window.height)
+        left, top, width, height = area
+        window.move(left, top)
+        window.resize(width, height)
+        self._maxed = True
+        return "maximized"
+
+    def window_close(self) -> None:
+        if self._window is not None:
+            self._window.destroy()
+
+
+def _project(path: str, stars: list[Favorite], open_path: str) -> dict:
+    entry = {"path": path, "name": os.path.basename(path), "folder": os.path.dirname(path),
+             "size": 0, "mtime": 0.0, "missing": False, "stars": 0,
+             "open": bool(open_path) and os.path.normcase(open_path) == os.path.normcase(path)}
+    try:
+        st = os.stat(path)
+        entry["size"] = st.st_size
+        entry["mtime"] = st.st_mtime
+    except OSError:
+        entry["missing"] = True
+    entry["stars"] = sum(1 for fav in stars if os.path.normcase(fav.path) == os.path.normcase(path))
+    return entry
+
+
+def _insert(insert: mixer.Insert) -> dict:
+    return {"number": insert.number, "name": insert.name, "label": insert.label,
+            "channels": insert.channels, "detail": insert.detail,
+            "slots": [{"index": s.index, "label": s.label} for s in insert.slots]}
+
+
+def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: bool = False) -> dict:
+    flat: list[int] = []
+    for start, length, key, _iid in clip.notes:
+        flat.extend((int(start), int(length), int(key)))
+    starred = any(fav.key == clip.key and os.path.normcase(fav.path) == os.path.normcase(project)
+                  for fav in stars)
+    return {"key": clip.key, "kind": clip.kind, "name": clip.name, "detail": clip.detail,
+            "color": list(clip.color) if clip.color else None, "enabled": clip.enabled,
+            "whyNot": clip.why_not, "notes": flat, "length": clip.length, "automation": automation,
+            "sample": clip.sample, "sampleName": clip.sample_name, "starred": starred}
+
+
+def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, str]:
+    """Serve the built page on 127.0.0.1 so ES modules load (file:// would be blocked)."""
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(directory))
+    handler.log_message = lambda *a, **k: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/index.html"
+
+
+def main(initial: str = "") -> int:
+    try:
+        import webview
+    except ImportError:
+        print("网页窗口需要 pywebview：pip install pywebview")
+        return 1
+    dist = dist_dir()
+    if not (dist / "index.html").is_file():
+        print(f"没有找到页面：{dist}\n在 webui/ 里跑 pnpm install && pnpm build")
+        return 1
+    api = Api()
+    if initial:
+        api.open(initial)
+    served, url = serve(dist)
+    api._window = webview.create_window(
+        "FL Transfer", url, js_api=api, width=1180, height=820, min_size=(880, 620),
+        background_color="#0f1418", text_select=False, frameless=True, easy_drag=False)
+    try:
+        webview.start(debug=bool(os.environ.get("FLTRANSFER_WEB_DEBUG")))
+    finally:
+        served.shutdown()
+    return 0
