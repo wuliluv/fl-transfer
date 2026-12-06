@@ -636,7 +636,10 @@ def _project_fingerprint(path: str) -> bytes | tuple[str, int, int]:
         except (BadZipFile, EOFError, UnicodeError) as exc:
             raise FLPError(f"无法读取 ZIP 工程目录：{exc}") from exc
     with open(path, "rb") as file:
-        return hashlib.file_digest(file, "sha256").digest()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+        return digest.digest()
 
 
 def _read_zip_project(path: str) -> Project:
