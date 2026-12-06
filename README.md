@@ -14,8 +14,6 @@ The original author's English edition is available on the [upstream en branch](h
 
 暂不支持。
 
-可在 Windows 上重新打包。使用 Python 3.13 和 Zig 0.15.2，运行 `python packaging/build_macos.py`。脚本下载对应架构的 Python 运行时并校验 SHA-256。`--arch` 可单独构建一种架构，`--rcodesign` 可指定用于应用临时签名的 `rcodesign` 路径。
-
 ## 窗口
 
 ![窗口](docs/window.jpg)
