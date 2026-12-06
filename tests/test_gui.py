@@ -10,7 +10,12 @@ from unittest.mock import Mock, patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from fltransfer import flp, gui, live
+try:
+    from fltransfer import gui
+except ImportError:                       # CI runners ship without tkinter
+    raise unittest.SkipTest("tkinter 不可用，跳过窗口测试")
+
+from fltransfer import flp, live
 from fltransfer.flp import NOTE_STRUCT, Project
 from fltransfer.model import Clip
 from test_transfer import channel, layered_source, note, project, source, target

@@ -18,14 +18,6 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Unit tests
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            # Tk needs a window server, which the macOS runners do not have: the window's own
-            # tests are skipped there and run on Windows instead.
-            python -m unittest discover -s tests -k "not Gui"
-          else
-            python -m unittest discover -s tests
-          fi
+        run: python -m unittest discover -s tests
       - name: Import check
-        run: python -c "import sys; sys.path.insert(0, 'src'); import fltransfer.gui, fltransfer.transfer, fltransfer.flp"
+        run: python -c "import sys; sys.path.insert(0, 'src'); import fltransfer.transfer, fltransfer.flp, fltransfer.export, fltransfer.mixer, fltransfer.model"
