@@ -19,20 +19,21 @@ export default function NoteStrip({ clip, ink }: { clip: ClipView; ink: string }
       return;
     }
     const span = Math.max(clip.length, 1);
-    let top = 0;
-    let bottom = 131;
+    let low = 131;
+    let high = 0;
     for (const [, , key] of lines) {
-      top = Math.min(top, key);
-      bottom = Math.max(bottom, key);
+      low = Math.min(low, key);
+      high = Math.max(high, key);
     }
-    const room = Math.max(bottom - top, 11);
-    const rowH = Math.max(3, Math.min(6, (h - 6) / room));
+    const room = Math.max(high - low, 9);
+    const base = (high + low - room) / 2;
+    const rowH = Math.max(2.5, Math.min(6, (h - 8) / room));
     ctx.fillStyle = ink;
     for (const [start, length, key] of lines) {
       const x = (start / span) * (w - 2);
-      const y = h - 4 - ((key - top) / room) * (h - 8);
+      const y = h - 5 - ((key - base) / room) * (h - 10) - rowH / 2;
       const bw = Math.max(2, (length / span) * (w - 2));
-      ctx.fillRect(x, y, bw, Math.max(2, rowH - 1));
+      ctx.fillRect(Math.round(x), Math.round(y), Math.max(3, bw - 1), Math.max(2, rowH - 0.5));
     }
   });
 

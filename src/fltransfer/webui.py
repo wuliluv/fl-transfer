@@ -1,6 +1,6 @@
 """The web window: the same transfer engine, drawn by a browser page.
 
-The page lives in ``webui/`` (React + the LiquidGlass component); ``webui/dist`` is
+The page lives in ``webui/`` (React + TypeScript); ``webui/dist`` is
 built once and shipped inside the package. pywebview puts it in a native window and
 :class:`Api` is the only bridge — every method returns plain JSON, so the page keeps
 no rules of its own about what can be sent.
@@ -21,7 +21,7 @@ import zipfile
 from ctypes import wintypes
 from pathlib import Path
 
-from . import export, flp, live, mixer, model, peaks
+from . import export, flp, live, mixer, model, native_drag, peaks
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -142,10 +142,9 @@ class Api:
         self._source: model.Source | None = None
         self._project_lock = threading.Lock()
         self._session_projects: dict[str, str] = {}
+        self._initial_error = ""
         self._window = None
-        self._exports: dict[str, str] = {}
-        self._written: list[str] = []
-        self._writtenFor = ""
+        self._insert_lock = threading.Lock()
 
     # ---------------------------------------------------------------- projects
     def _known(self) -> tuple[str, ...]:
@@ -176,7 +175,7 @@ class Api:
         return {"ok": True, "path": path, "name": os.path.basename(path)}
 
     def open_file(self) -> dict:
-        """Pick a project file with the system dialog (drag-in is not available in a browser)."""
+        """Pick a project file with the system dialog."""
         if self._window is None:
             return {"ok": False, "error": "窗口还没准备好"}
         try:
@@ -243,7 +242,7 @@ class Api:
         """What is already open on this side (``fltransfer web some.flp`` opens one early)."""
         source = self._source
         if source is None:
-            return {"ok": False}
+            return {"ok": False, "error": self._initial_error} if self._initial_error else {"ok": False}
         try:
             return self._opened(source)
         except (TransferError, OSError) as exc:
@@ -318,17 +317,9 @@ class Api:
     def _deliver(self, keys: list[str], midi_only: bool = False, save_first: bool = False) -> dict:
         if self._source is None:
             return {"ok": False, "error": "先选一个工程"}
-        # A mixer insert travels as a preset FL loads into whichever insert is selected, so it needs
-        # no channel count and no saved project — only a running FL.  Everything else does.
-        if keys and all(k.startswith("i") for k in keys):
-            if not live.fl_running():
-                return {"ok": False, "error": "FL Studio 没有在运行。先在 FL 里打开工程，再拖过去。"}
-            lines = []
-            for path, _, _ in self._source.send_plan(keys):
-                live.record_send_log(f"准备交给 FL = {path.name}（混音台轨道）")
-                live.send(path, wait=True)
-                lines.append(path.name)
-            return {"ok": True, "files": lines}
+        # A command-line send has no drop coordinates and may replace Master.
+        if any(k.startswith("i") for k in keys):
+            return {"ok": False, "error": "请把混音台预设直接拖到 FL 的目标轨道。"}
         # A Pattern's notes carry the channel numbers FL will give the new channels, so the count
         # has to come from the file on disk: saving FL first is the only way to know it.
         wants_pattern = any(self._is_pattern(k) for k in keys)
@@ -355,16 +346,31 @@ class Api:
             return {"ok": False, "error": str(exc)}
 
     # ---------------------------------------------------------------- dragging onto FL
-    def drag_begin(self, key: str) -> dict:
-        """A card is being pulled out: hand the file to a real OS drag.
+    def drag_insert(self, number: int, source_path: str) -> dict:
+        """One request per gesture. Only the OS drop target decides where an insert lands."""
+        src = self._source
+        if src is None or src.path != source_path:
+            return {"ok": False, "error": "来源工程已切换，请重新拖动。"}
+        if type(number) is not int or not 0 <= number < len(src.mixer):
+            return {"ok": False, "error": "找不到这条混音台轨道。"}
+        if not self._insert_lock.acquire(blocking=False):
+            return {"ok": False, "error": "请先结束上一次拖放。"}
+        try:
+            path = src.drag_file(f"i{number}")
+            if src is not self._source or not native_drag.drag_file(self._window, path):
+                return {"ok": False, "cancelled": True}
+            return {"ok": True, "files": [path.name]}
+        except Exception as exc:  # .NET also raises platform-specific exceptions through pythonnet
+            return {"ok": False, "error": f"拖放未完成，请用文件夹图标定位 .fst。{exc}"}
+        finally:
+            self._insert_lock.release()
 
-        A browser cannot start one itself, so the page reports the press and this side runs an
-        OLE drag loop while the button is still down -- the pointer then decides where the file
-        lands (FL Studio routes a preset to the mixer insert under it).  Where OLE is not
-        available the older "watch the pointer, send on release" path takes over.
-        """
+    def drag_begin(self, key: str) -> dict:
+        """Watch a channel or pattern gesture for a release over FL."""
         if self._source is None:
             return {"ok": False, "error": "先选一个工程"}
+        if key.startswith("i"):
+            return {"ok": False, "error": "混音台预设需要使用系统文件拖放。"}
         self._drag_cancel()
         self._drop = {}
         stop = threading.Event()
@@ -390,8 +396,11 @@ class Api:
 
     def _watch_drop(self, key: str, stop: threading.Event) -> None:
         point, over_fl = _follow_pointer(stop)
+        if stop.is_set():
+            return
         if point is None:
-            return                                  # a click, not a drag: say nothing
+            self._drop = {"ok": False, "cancelled": True}
+            return
         if not over_fl:
             self._drop = {"ok": False, "error": "松开的地方不是 FL Studio 窗口，这次没有发送。"}
             return
@@ -412,28 +421,22 @@ class Api:
                 self._source.project, self._source.path)
         except (TransferError, OSError, flp.FLPError) as exc:
             return {"ok": False, "error": str(exc)}
-        self._exports = {f.name: str(f) for f in written}
-        self._written = [str(f) for f in written]
-        self._writtenFor = str(self._source.path)
         return {"ok": bool(written), "folder": str(where), "count": len(written),
                 "reused": reused, "failures": list(failures),
                 "error": "" if written else "没有可导出的混音台轨道"}
 
     def reveal_insert(self, number: int) -> dict:
-        """Select one insert's .fst in Explorer, writing the presets first if they are not there."""
-        if self._source is None:
+        """Reveal only this insert, even after partial or stale batch exports."""
+        src = self._source
+        if src is None:
             return {"ok": False, "error": "先选一个工程"}
-        if getattr(self, "_writtenFor", "") != str(self._source.path) or not getattr(self, "_written", []):
-            made = self.export_inserts()
-            if not made.get("ok"):
-                return made
-        paths = getattr(self, "_written", [])
-        if not 0 <= int(number) < len(paths):
-            return {"ok": False, "error": "这条轨道没有对应的预设文件"}
-        target = Path(paths[int(number)])
         try:
-            subprocess.Popen(["explorer", "/select,", str(target)])          # noqa: S603 - fixed args
-        except OSError as exc:
+            target = export.write_insert(src.project, src.path, number)
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(target)])
+            else:
+                subprocess.Popen(["explorer", "/select,", str(target)])
+        except (TransferError, OSError, flp.FLPError) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True, "path": str(target), "name": target.name}
 
@@ -456,7 +459,8 @@ class Api:
                 allow_multiple=False, file_types=("FL Studio 工程 (*.flp)", "所有文件 (*.*)"))
             if not chosen:
                 return {"ok": False, "error": "没有选择工程"}
-            out, report = self._source.merge_into(str(chosen[0]), keys, midi_only=midi_only)
+            destination = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+            out, report = self._source.merge_into(str(destination), keys, midi_only=midi_only)
             return {"ok": True, "path": str(out), "channels": len(report.channels),
                     "patterns": len(report.patterns),
                     "missing": list(report.missing_samples)}
@@ -464,6 +468,14 @@ class Api:
             return {"ok": False, "error": str(exc)}
 
     # ------------------------------------------------------------------ the window
+    def appearance(self, theme: int | None = None) -> int:
+        with self._project_lock:
+            if type(theme) is int and theme in (0, 1, 2):
+                live.set_setting("web_appearance", theme)
+                return theme
+            saved = live.setting("web_appearance", 0)
+            return saved if type(saved) is int and saved in (0, 1, 2) else 0
+
     def window_minimize(self) -> None:
         if self._window is not None:
             self._window.minimize()
@@ -488,13 +500,17 @@ class Api:
         if window is None:
             return "normal"
         if getattr(self, "_maxed", False):
-            left, top, width, height = self._restore_to
-            window.move(left, top)
-            window.resize(width, height)
+            if self._restore_to is None:
+                window.restore()
+            else:
+                left, top, width, height = self._restore_to
+                window.move(left, top)
+                window.resize(width, height)
             self._maxed = False
             return "normal"
         area = self._work_area()
         if not area[2] or not area[3]:
+            self._restore_to = None
             window.maximize()          # macOS and anything without a work area
             self._maxed = True
             return "maximized"
@@ -538,8 +554,9 @@ def _project(path: str, stars: list[Favorite], open_path: str) -> dict:
 
 def _insert(insert: mixer.Insert) -> dict:
     return {"number": insert.number, "name": insert.name, "label": insert.label,
+            "color": list(insert.color) if insert.color else None,
             "channels": insert.channels, "detail": insert.detail,
-            "slots": [{"index": s.index, "label": s.label} for s in insert.slots]}
+            "slots": [{"index": s.index, "label": s.label, "plugin": s.plugin} for s in insert.slots]}
 
 
 def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: bool = False) -> dict:
@@ -556,11 +573,27 @@ def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: boo
 
 def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, str]:
     """Serve the built page on 127.0.0.1 so ES modules load (file:// would be blocked)."""
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(directory))
-    handler.log_message = lambda *a, **k: None
+    class StaticPage(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    handler = functools.partial(StaticPage, directory=str(directory))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/index.html"
+
+
+def _enable_file_drop(window) -> None:
+    """WebView2 supplies local paths only to the native DOM drop handler."""
+    def dropped(event):
+        files = event.get("dataTransfer", {}).get("files", [])
+        if len(files) == 1:
+            path = files[0].get("pywebviewFullPath", "")
+            if path and Path(path).suffix.lower() in {".flp", ".zip"}:
+                window.run_js("window.dispatchEvent(new CustomEvent('project-drop', "
+                              "{detail: " + json.dumps(path) + "}))")
+
+    window.dom.document.on("drop", dropped)
 
 
 def main(initial: str = "") -> int:
@@ -575,11 +608,12 @@ def main(initial: str = "") -> int:
         return 1
     api = Api()
     if initial:
-        api.open(initial)
+        api._initial_error = api.open(initial).get("error", "")
     served, url = serve(dist)
     api._window = webview.create_window(
-        "FL Transfer", url, js_api=api, width=1180, height=820, min_size=(880, 620),
-        background_color="#0f1418", text_select=False, frameless=True, easy_drag=False)
+        "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
+        background_color="#081b40", text_select=False, frameless=True, easy_drag=False)
+    api._window.events.loaded += lambda: _enable_file_drop(api._window)
     try:
         webview.start(debug=bool(os.environ.get("FLTRANSFER_WEB_DEBUG")))
     finally:

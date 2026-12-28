@@ -16,7 +16,7 @@ def plugin(internal, shown=""):
 
 
 def block(name="", chain=()):
-    out = [event(mixer.INSERT)]
+    out = [event(mixer.INSERT, b"\x00")]
     if name:
         out.append(event(mixer.INSERT_NAME, name.encode("utf-16-le") + b"\0\0"))
     out.append(event(mixer.INSERT_FLAGS, b"\0" * 12))
@@ -29,8 +29,8 @@ def block(name="", chain=()):
         out.append(event(213, b"\x00" * 8))
         out.append(event(98, struct.pack("<H", index)))
     out.append(event(mixer.INSERT_VOLUME, b"\0" * 127))
-    for tail in (165, 166, 154, 147, 149):
-        out.append(event(tail))
+    for tail in (165, 166, 154, 147):
+        out.append(event(tail, bytes(4)))
     return out
 
 
@@ -87,15 +87,13 @@ class MixerTest(unittest.TestCase):
         self.assertEqual([i.name for i in mixer.read(events)], ["A"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 def preset_source(chain, settings=b"", count=1):
     """A minimal project shaped like the ones FL writes: version head, mixer, one insert."""
     events = [event(flp.FL_VERSION, b"26.1.0\x00"), event(159, b"\x00" * 4), event(169, b"\x00" * 4),
               event(28, b"\x00"), event(37, b"\x00"), event(mixer.MIXER, b"\x00\x00"),
               event(29, b"\x00"), event(39, b"\x00")]
-    events += block("Lead", chain)
+    events += [event(mixer.INSERT_COLOR, b"\x35\x96\xab\x00"), event(mixer.INSERT, b"\x01"),
+               event(mixer.INSERT_ICON, b"\x05\x00")] + block("Lead", chain)[1:]
     for _ in range(count - 1):
         events += block("", ())
     events.append(event(mixer.MIXER_TAIL, settings))
@@ -103,13 +101,46 @@ def preset_source(chain, settings=b"", count=1):
 
 
 class PresetTest(unittest.TestCase):
+    def test_missing_slot_markers_are_not_inferred_and_existing_empty_slots_survive(self):
+        events = block("Stereo", [("Fruity PanOMatic", "")])
+        flags = next(i for i, e in enumerate(events) if e.id == 236)
+        events.insert(flags + 1, event(98, struct.pack("<H", 0)))
+        slot = next(i for i, e in enumerate(events) if e.id == 212)
+        events[slot] = event(212, struct.pack("<ii", 1, 1))
+        events.insert(slot + 1, event(203, "Auto Pan\0".encode("utf-16-le")))
+        markers = [e for e in events if e.id == 98]
+        markers[-1].data = struct.pack("<H", 1)
+        p = project([block("Master"), events])
+        self.assertEqual(mixer.read(p)[1].slots[0].label, "Auto Pan")
+        again = flp.Project.parse(export.insert_preset(p, 1))
+        self.assertEqual([e.value for e in again.events if e.id == 98], [0, 1])
+        self.assertNotIn(235, [e.id for e in again.events])
+
+    def test_legacy_projects_without_event_42_split_at_each_track_end(self):
+        p = project([block("Master"), block("Aux", [("Delay", "")])])
+        p.events = [e for e in p.events if e.id != mixer.INSERT]
+        self.assertEqual([t.label for t in mixer.read(p)], ["Master", "Aux"])
+        self.assertFalse(mixer.read(p)[0].slots)
+        self.assertEqual(mixer.read(p)[1].slots[0].label, "Delay")
+
+    def test_extra_send_records_do_not_shift_other_tracks(self):
+        def group(n):
+            return b"".join(struct.pack("<IBBHI", 0, i % 2, 31, 0x7000 + n * 64 + i // 2, n * 50 + i)
+                            for i in range(32))
+
+        routing = struct.pack("<IBBHI", 0, 0, 32, 0x7040, 8006)
+        p = preset_source([], bytes(12) + group(0) + routing + group(1) + routing + group(2), count=3)
+        for n in range(3):
+            again = flp.Project.parse(export.insert_preset(p, n))
+            self.assertEqual(again.events[-1].data, group(n))
+
     def test_preset_looks_like_the_ones_fl_writes(self):
         p = preset_source([("Fruity Soft Clipper", "")])
         again = flp.Project.parse(export.insert_preset(p, 0))
         self.assertEqual(again.format, export.FORMAT_MIXER)
         self.assertEqual([e.id for e in again.events],
-                         [flp.FL_VERSION, 159, 169, 28, 37, mixer.PRESET_LEAD, mixer.INSERT,
-                          mixer.PRESET_KIND, mixer.INSERT_NAME, mixer.INSERT_FLAGS,
+                         [flp.FL_VERSION, 159, 169, 28, 37, mixer.INSERT_COLOR, mixer.INSERT,
+                          mixer.INSERT_ICON, mixer.INSERT_NAME, mixer.INSERT_FLAGS,
                           mixer.PLUGIN_INTERNAL, mixer.PLUGIN_SLOT, 155, 128, 41, 213, 98,
                           mixer.MIXER_TAIL])
 
@@ -120,3 +151,7 @@ class PresetTest(unittest.TestCase):
                     if e.id == mixer.MIXER_TAIL)
         self.assertEqual(len(tail), mixer.TAIL_RECORD)
         self.assertEqual(set(tail), {2})
+
+
+if __name__ == "__main__":
+    unittest.main()

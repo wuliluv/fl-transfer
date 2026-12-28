@@ -1,23 +1,22 @@
 """Read the mixer: which inserts exist, what is on them, who feeds them.
 
 The mixer section of an FLP starts at event 100 and is a flat run of insert
-blocks, each introduced by event 42:
+blocks. 149 is the optional color of the following track. 42 is absent in older files.
 
-    42 [204 name] 236  [201 plugin [203 shown] 212 155 128 41 213] ... 98 98
-    235 165 166 154 147 149
+    [149 color] [42] [95 icon] [204 name] 236  [201 plugin 212 [203 shown] 155 128 41 213] 98 ...
+    [235] [165 166 49] 154 147
 
-`212` starts with the slot index, so a plugin's position on the insert can be
+The second integer in 212 is the slot index, so a plugin's position on the insert can be
 read without guessing.  Insert 0 is the Master.  Projects that never touched
 the mixer still carry the blocks, just without `204` names.
 
-Only reading is implemented: writing an insert back into another project means
-carrying `235`/`165`/`166`/`154`/`147`/`149` along with the slot payloads, and
-that is not decoded yet.
+Only the track-local settings are needed to export an .fst. Project-specific
+routing and device assignments are separate.
 """
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import flp
 
@@ -32,18 +31,13 @@ PLUGIN_SLOT = 212        # first two ints: ? and slot index
 MIXER_TAIL = 225         # packed block at the very end
 INSERTS_USED = 103       # how many inserts the mixer has
 
-# An insert preset carries its settings in a private packed block: 12 bytes of header and then
-# one fixed 384-byte record per insert, which is exactly how a project packs them too.
+# The project has a global parameter followed by 12-byte parameter records.
+# The usual 32 per insert can be interleaved with extra send records.
 TAIL_HEADER = 12
 TAIL_RECORD = 384
 
-# Bytes a preset opens with that a project block does not have.  Taken from a mixer preset saved
-# by FL 25.1.5 (`Presets/Mixer presets/*.fst`): 149 holds a session id FL does not read back,
-# 95 is the preset kind (2 bytes) and 149/95 are re-emitted by FL unchanged on save.
-PRESET_LEAD = 149
-PRESET_KIND = 95
-PRESET_LEAD_VALUE = bytes.fromhex("a2894200")
-PRESET_KIND_VALUE = bytes.fromhex("7500")
+INSERT_COLOR = 149
+INSERT_ICON = 95
 
 _HEAD = (29, 39, 40, 31, 38)
 
@@ -67,6 +61,7 @@ class Insert:
     name: str
     slots: tuple[Slot, ...] = ()
     channels: int = 0
+    color: tuple[int, int, int] | None = None
 
     @property
     def label(self) -> str:
@@ -100,15 +95,21 @@ def _start(events: list[flp.Event]) -> int | None:
 def _slots(block: list[flp.Event]) -> tuple[Slot, ...]:
     out: list[Slot] = []
     plugin = shown = ""
+    index = None
     for e in block:
+        if e.id in (PLUGIN_INTERNAL, 98):
+            if plugin and index is not None:
+                out.append(Slot(index, plugin, shown))
+            plugin = shown = ""
+            index = None
         if e.id == PLUGIN_INTERNAL:
             plugin, shown = _text(e.data), ""
         elif e.id == PLUGIN_SHOWN:
             shown = _text(e.data)
         elif e.id == PLUGIN_SLOT and plugin:
             index = struct.unpack_from("<ii", e.data, 0)[1] if len(e.data) >= 8 else 0
-            out.append(Slot(index, plugin, shown))
-            plugin = shown = ""
+    if plugin and index is not None:
+        out.append(Slot(index, plugin, shown))
     return tuple(out)
 
 
@@ -126,21 +127,32 @@ def section(project: flp.Project) -> tuple[int, int] | None:
 
 
 def settings(project: flp.Project, number: int) -> bytes:
-    """The 384-byte settings record of one insert, out of the packed block at the end."""
+    """Find the insert's own slot, fader, pan and EQ parameters, excluding project sends."""
     tail = next((e.data for e in project.events if e.id == MIXER_TAIL), b"")
+    # FL 20–26: each group starts with the enable parameter of slot 0. The
+    # high bits of the address depend on the FL version. Locate the groups
+    # from those markers instead of assuming every strip occupies 384 bytes.
+    track = -1
+    for pos in range(TAIL_HEADER, len(tail) - 11, 12):
+        if tail[pos + 4:pos + 6] != b"\x00\x1f" or tail[pos + 6] & 63:
+            continue
+        track += 1
+        if track == number:
+            end = pos + TAIL_RECORD
+            if end > len(tail):
+                raise flp.FLPError(f"混音台轨道 {number} 的参数不完整。")
+            return tail[pos:end]
+    if track >= 0:
+        raise flp.FLPError(f"找不到混音台轨道 {number} 的参数。")
+    # Unlabelled legacy data.
     start = TAIL_HEADER + TAIL_RECORD * number
     if len(tail) >= start + TAIL_RECORD:
         return tail[start : start + TAIL_RECORD]
     return bytes(TAIL_RECORD)            # older project: FL fills the defaults back in
 
 
-def blocks(project: flp.Project) -> list[list[flp.Event]]:
-    """Every insert's events in mixer order, insert 0 first.
-
-    The block runs from the `42` that introduces it to the `147` that closes it, so a block
-    carries the insert's own settings (`235`, `165`, `166`, `49`, `154`, `147`) as well as the
-    effect slots.  An insert whose `236` is missing is not an insert at all and is skipped.
-    """
+def tracks(project: flp.Project) -> list[list[flp.Event]]:
+    """Whole tracks including color before 42. Older FL versions omit 42 entirely."""
     events = project.events
     start = _start(events)
     if start is None:
@@ -151,17 +163,24 @@ def blocks(project: flp.Project) -> list[list[flp.Event]]:
     for e in events[start + 1 :]:
         if e.id == MIXER_TAIL:
             break
-        if e.id == INSERT:
+        if e.id in (*_HEAD, INSERTS_USED) and not cur:
+            continue
+        if e.id == INSERT and any(x.id == INSERT_FLAGS for x in cur):
+            out.append(cur)
+            cur = []
+        cur.append(e)
+        if e.id == 147:
             if any(x.id == INSERT_FLAGS for x in cur):
                 out.append(cur)
             cur = []
-            continue
-        if e.id in _HEAD and not cur:
-            continue                      # mixer-wide flags before the first insert
-        cur.append(e)
     if any(x.id == INSERT_FLAGS for x in cur):
         out.append(cur)
     return out
+
+
+def blocks(project: flp.Project) -> list[list[flp.Event]]:
+    """Insert bodies without the leading marker used by Transfer.add_insert."""
+    return [[e for e in track if e.id not in (INSERT_COLOR, INSERT)] for track in tracks(project)]
 
 
 def read(project: flp.Project, channels: dict[int, dict] | None = None) -> tuple[Insert, ...]:
@@ -178,7 +197,9 @@ def read(project: flp.Project, channels: dict[int, dict] | None = None) -> tuple
             used[number] = used.get(number, 0) + 1
 
     inserts = []
-    for number, block in enumerate(blocks(project)):
+    for number, block in enumerate(tracks(project)):
         name = next((_text(e.data) for e in block if e.id == INSERT_NAME), "")
-        inserts.append(Insert(number, name, _slots(block), used.get(number, 0)))
+        color = next(((e.data[0], e.data[1], e.data[2]) for e in block
+                      if e.id == INSERT_COLOR and len(e.data) == 4), None)
+        inserts.append(Insert(number, name, _slots(block), used.get(number, 0), color))
     return tuple(inserts)

@@ -222,51 +222,25 @@ def write_preset(p: Project, project_path, iid: int) -> Path:
 
 
 def insert_preset(p: Project, number: int) -> bytes:
-    """One mixer insert with its effect chain, as an .fst file.
-
-    FL loads this file into whichever insert is selected in the mixer, so it describes exactly one
-    track: its name, its flags (236), every effect slot, and its own settings record from the
-    packed block at the end of the mixer.  That record is copied rather than rebuilt because it is
-    where volume, pan, sends and sidechain targets live; keeping it is what makes a routing an
-    insert already had survive the trip.
-    """
-    found = mixer.blocks(p)
+    """Save one strip in FL's mixer-preset format, with its actual slot positions."""
+    found = mixer.tracks(p)
     if not 0 <= number < len(found):
         raise TransferError(f"这个工程没有 #{number} 号混音台轨道")
-    block = found[number]
-
-    name = next((Event(e.id, e.data) for e in block if e.id == mixer.INSERT_NAME), None)
-    flags = next((Event(e.id, e.data) for e in block if e.id == mixer.INSERT_FLAGS), None)
-    if flags is None:
-        raise TransferError(f"#{number} 号轨道没有 236 块，不像是一条混音台轨道")
-
-    slots: list[Event] = []
-    inside = False
-    for e in block:
-        if e.id == mixer.PLUGIN_INTERNAL:
-            inside = True
-        if not inside:
-            continue
-        slots.append(Event(e.id, e.data))
-        if e.id == 98:                   # each slot closes with its occupancy marker
-            inside = False
-
-    body = [Event(mixer.PRESET_LEAD, mixer.PRESET_LEAD_VALUE),
-            Event(mixer.INSERT, b""),
-            Event(mixer.PRESET_KIND, mixer.PRESET_KIND_VALUE)]
-    if name is not None:
-        body.append(name)
-    body.append(flags)
-    body += slots
+    # Keep the source color, icon, name, flags and every slot marker, including
+    # empty ones. Routing and hardware I/O after the slots belong to the project.
+    body = []
+    for event in found[number]:
+        if event.id in (235, 165, 166, 49, 154, 147):
+            break
+        body.append(Event(event.id, event.data))
     body.append(Event(mixer.MIXER_TAIL, mixer.settings(p, number)))
-    # FL's own mixer presets have no extended version banner; drop it to stay byte-shaped like them.
     lead = [e for e in _preamble(p) if e.id != flp.FL_VERSION_BANNER]
-    return Project(FORMAT_MIXER, 5, p.ppq, lead + body).dump()
+    return Project(FORMAT_MIXER, p.n_channels, p.ppq, lead + body).dump()
 
 
 def write_insert(p: Project, project_path, number: int) -> Path:
     inserts = mixer.read(p)
-    label = inserts[number].label if number < len(inserts) else f"Insert {number}"
+    label = inserts[number].label if 0 <= number < len(inserts) else f"Insert {number}"
     name = safe_name(label, f"Insert {number}")
     return _write_drag_file(project_path, f"{name}.fst", insert_preset(p, number))
 
@@ -282,9 +256,8 @@ def export_inserts(p: Project, project_path, folder: Path | None = None,
                    reuse: bool = True) -> tuple[Path, list[Path], list[str], bool]:
     """Every mixer insert of one project as its own .fst, in a folder named after the project.
 
-    Dragging these into FL's mixer lands them on the insert under the pointer, which is the only
-    way to get an effect chain onto a chosen track: FL matches each chain against an instance id
-    that cannot be copied between projects.  Returns (folder, written, failures).
+    The receiving application chooses the target of a file drop. Returns
+    (folder, written, failures, reused).
 
     A folder that already holds the presets for this untouched project is left alone, so pressing
     the button twice does not litter it with "Master (2).fst".
@@ -303,11 +276,11 @@ def export_inserts(p: Project, project_path, folder: Path | None = None,
         kept = _reusable(where, project_path)
         if kept:
             return where, kept, [], True
-    _forget(where, project_path)      # the project was saved again: drop the stale batch
+    _forget(where, project_path)      # replace only unmodified files from a known batch
 
     inserts = mixer.read(p)
-    for number in range(len(mixer.blocks(p))):
-        label = inserts[number].label if number < len(inserts) else f"Insert {number}"
+    for number, insert in enumerate(inserts):
+        label = insert.label
         name = safe_name(label, f"Insert {number}")
         out = where / f"{name}.fst"
         n = 2
@@ -322,11 +295,13 @@ def export_inserts(p: Project, project_path, folder: Path | None = None,
             written.append(out)
         except (TransferError, OSError, flp.FLPError) as exc:
             failures.append(f"{label}: {exc}")
-    _remember(where, project_path, written)
+    if not failures:
+        _remember(where, project_path, written)
     return where, written, failures, False
 
 
 MANIFEST = ".fltransfer-exports.json"
+MIXER_EXPORT_VERSION = 2
 
 
 def _reusable(where: Path, project_path) -> list[Path]:
@@ -335,12 +310,24 @@ def _reusable(where: Path, project_path) -> list[Path]:
         seen = json.loads((where / MANIFEST).read_text(encoding="utf-8"))
         if seen.get("project") != str(Path(project_path).resolve()):
             return []
-        if seen.get("mtime") != _stamp(project_path):
+        if seen.get("version") != MIXER_EXPORT_VERSION or seen.get("mtime") != _stamp(project_path):
             return []
-        files = [where / name for name in seen.get("files", [])]
-    except (OSError, ValueError, AttributeError):
+        names = seen.get("files")
+        if not isinstance(names, list) or not all(_generated(where, name, seen) for name in names):
+            return []
+        files = [where / name for name in names]
+    except (OSError, ValueError, AttributeError, TypeError):
         return []
-    return files if files and all(f.is_file() for f in files) else []
+    return files
+
+
+def _generated(where: Path, name: str, seen: dict) -> bool:
+    if not isinstance(name, str) or Path(name).name != name or not name.lower().endswith(".fst"):
+        return False
+    path = where / name
+    expected = seen.get("hashes", {}).get(name)
+    return bool(expected and not path.is_symlink() and path.is_file()
+                and hashlib.sha256(path.read_bytes()).hexdigest() == expected)
 
 
 def _forget(where: Path, project_path) -> None:
@@ -351,11 +338,12 @@ def _forget(where: Path, project_path) -> None:
             return
         for name in seen.get("files", []):
             try:
-                (where / name).unlink(missing_ok=True)
+                if _generated(where, name, seen):
+                    (where / name).unlink(missing_ok=True)
             except OSError:
                 pass
         (where / MANIFEST).unlink(missing_ok=True)
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         return
 
 
@@ -370,8 +358,10 @@ def _remember(where: Path, project_path, written: list[Path]) -> None:
     stamp = _stamp(project_path)
     try:
         (where / MANIFEST).write_text(
-            json.dumps({"project": str(Path(project_path).resolve()), "mtime": stamp,
-                        "files": [f.name for f in written]}, ensure_ascii=False),
+            json.dumps({"version": MIXER_EXPORT_VERSION, "project": str(Path(project_path).resolve()), "mtime": stamp,
+                        "files": [f.name for f in written],
+                        "hashes": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in written}},
+                       ensure_ascii=False),
             encoding="utf-8")
     except OSError:
         pass

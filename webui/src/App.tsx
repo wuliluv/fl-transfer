@@ -1,834 +1,395 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent } from "react";
 import { bridge } from "./api";
 import type { Bridge } from "./api";
-import GlassCard from "./GlassCard";
-import NoteStrip from "./NoteStrip";
-import WaveStrip from "./WaveStrip";
-import type { ClipView, FavoriteView, InsertView, OpenedProject, ProjectView, SendResult } from "./types";
+import { ClipCard, InsertCard } from "./Cards";
+import type { Preview } from "./Cards";
+import Icon, { Brand } from "./Icon";
+import { Glass } from "./liquid/Glass";
+import type { Symbol } from "./Icon";
+import type { ClipView, FavoriteView, OpenedProject, ProjectView, SendResult } from "./types";
 
-type Tone = "info" | "ok" | "warn";
+const nav = [
+  ["projects", "工程库", "library"], ["favorites", "我的收藏", "star"],
+  ["all", "全部素材", "all"], ["notes", "带音符", "notes"], ["plain", "不带音符", "wave"],
+  ["automation", "自动化", "automation"], ["mixer", "混音台", "mixer"],
+] as const;
+type Page = typeof nav[number][0];
+type Target = Awaited<ReturnType<Bridge["target"]>>;
+type Notice = { text: string; kind: "info" | "ok" | "warn" };
+const hasNotes = (c: ClipView) => c.kind === "pattern" && c.notes.length > 0;
+const plain = (c: ClipView) => !c.automation && !hasNotes(c);
+const matches = (q: string, ...words: (number | string | undefined)[]) => !q || words.join(" ").toLowerCase().includes(q);
+const size = (n: number) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
+const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
-/** 拖到 FL 时跟着指针走的小卡片。 */
-type DragPreview = { x: number; y: number; name: string; color: string };
-
-const ICON: Record<string, string> = { pattern: "◫", audio: "∿", plugin: "◈", other: "•" };
-
-type Category = "all" | "notes" | "plain" | "automation" | "mixer";
-
-const CATEGORIES: [Category, string][] = [
-  ["all", "全部"],
-  ["notes", "带音符的"],
-  ["plain", "不带音符的"],
-  ["automation", "自动化"],
-  ["mixer", "混音台"],
-];
-
-/** 自动化单独一类，剩下的按「这张卡上有没有音符」分。 */
-function belongs(clip: ClipView, category: Category): boolean {
-  if (category === "all") return true;
-  if (category === "automation") return clip.automation;
-  if (category === "mixer") return false;
-  const notes = clip.kind === "pattern" && clip.notes.length > 0;
-  return category === "notes" ? notes : !clip.automation && !notes;
+function WindowButtons({ api }: { api: Bridge | null }) {
+  const [maxed, setMaxed] = useState(false);
+  return <div className="window-buttons">
+    <button title="最小化" onClick={() => api?.window_minimize()}><Icon name="minimize" size={15}/></button>
+    <button title={maxed ? "还原" : "最大化"} onClick={() => api?.window_toggle_maximize().then(v => setMaxed(v === "maximized"))}>
+      <Icon name={maxed ? "restore" : "maximize"} size={15}/></button>
+    <button title="关闭" onClick={() => api?.window_close()}><Icon name="close" size={16}/></button>
+  </div>;
 }
 
-const rgb = (c: [number, number, number] | null) =>
-  c ? `rgb(${c[0]} ${c[1]} ${c[2]})` : "rgb(120 138 148)";
-
-function sizeText(size: number): string {
-  if (size >= 1_048_576) return `${(size / 1_048_576).toFixed(1)} MB`;
-  if (size >= 1024) return `${Math.round(size / 1024)} KB`;
-  return `${size} B`;
-}
-
-function stamp(mtime: number): string {
-  const d = new Date(mtime * 1000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function Blank({ icon, text, reset }: { icon: Symbol; text: string; reset?: () => void }) {
+  return <div className="blank"><Icon name={icon} size={31}/><strong>{text}</strong>
+    {reset && <button className="link" onClick={reset}>清除搜索</button>}</div>;
 }
 
 export default function App() {
   const [api, setApi] = useState<Bridge | null>(null);
-  const [view, setView] = useState<"projects" | "clips">("projects");
-  const [projects, setProjects] = useState<ProjectView[]>([]);
-  const [favorites, setFavorites] = useState<FavoriteView[]>([]);
   const [opened, setOpened] = useState<OpenedProject | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [projects, setProjects] = useState<ProjectView[]>([]);
+  const [stars, setStars] = useState<FavoriteView[]>([]);
+  const [target, setTarget] = useState<Target | null>(null);
+  const [page, setPage] = useState<Page>("projects");
+  const [compact, setCompact] = useState(false);
   const [filter, setFilter] = useState("");
-  const [category, setCategory] = useState<Category>("all");
-  const [status, setStatus] = useState("选一张工程卡片，或者点「打开工程…」挑一个文件。");
-  const [tone, setTone] = useState<Tone>("info");
-  const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState<{
-    running: boolean;
-    target: null | { name: string; channels: number; nextChannel: number };
-    error?: string;
-    needPath?: string;
-  } | null>(null);
+  const [fxOnly, setFxOnly] = useState(true);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [busy, setBusy] = useState("");
+  const [drag, setDrag] = useState<Preview | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [theme, setTheme] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const locked = useRef(false);
+  const jumping = useRef("");
+  const mixer = page === "mixer";
+  const library = page === "projects" || page === "favorites";
+  const starting = ready && !opened && !projects.length && !stars.length;
+  const blocked = !!busy || !api || !ready;
 
-  const say = useCallback((text: string, kind: Tone = "info") => {
-    setStatus(text);
-    setTone(kind);
+  const say = useCallback((text: string, kind: Notice["kind"] = "info") => setNotice({ text, kind }), []);
+  const warn = useCallback((e: unknown) => say(e instanceof Error ? e.message : String(e), "warn"), [say]);
+  const run = useCallback(async (message: string, action: () => Promise<void>) => {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(message);
+    setNotice(null);
+    try { await action(); }
+    catch (error) { warn(error); }
+    finally { locked.current = false; setBusy(""); }
+  }, [warn]);
+
+  const refresh = useCallback(async (backend: Bridge) => {
+    const [recent, favorites] = await Promise.all([backend.projects(), backend.favorites()]);
+    setProjects(recent);
+    setStars(favorites);
   }, []);
-
-  useEffect(() => {
-    bridge().then(setApi);
-  }, []);
-
-  useEffect(() => {
-    if (!api) return;
-    // `fltransfer web some.flp` opens the project before the page exists.
-    api.current().then((result) => {
-      if (!result.ok) return;
-      setOpened(result);
-      setView("clips");
-    });
-  }, [api]);
-
-  const refresh = useCallback(async () => {
-    if (!api) return;
-    const [list, favs] = await Promise.all([api.projects(), api.favorites()]);
-    setProjects(list);
-    setFavorites(favs);
-  }, [api]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const openFile = useCallback(async () => {
-    if (!api) return;
-    setBusy(true);
-    say("选一个工程文件…");
-    const result = await api.open_file();
-    setBusy(false);
-    if (!result.ok) {
-      const problem = "error" in result ? result.error : undefined;
-      if (problem) say(problem, "warn");
-      else say(status);
-      return;
-    }
-    setOpened(result);
+  const change = useCallback((next: Page) => {
+    setPage(next);
     setSelected([]);
-    setView("clips");
     setFilter("");
-    say(result.summary);
-    refresh();
-  }, [api, refresh, say, status]);
+    setNotice(null);
+    scroller.current?.scrollTo(0, 0);
+  }, []);
 
-
-
-  const refreshTarget = useCallback(() => {
-    if (!api) return;
-    api.target().then(setTarget);
-  }, [api]);
-
-  /** FL 里开着的工程我们没在磁盘上见过：让用户指一次位置，之后就能正常拖。 */
-  const askForProject = useCallback(
-    async (name: string) => {
-      if (!api) return;
-      say(`FL 里开着 ${name}，选一下它的文件位置，之后就认得它了。`);
-      const chosen = await api.pick_project();
-      if (chosen.ok) {
-        say(`记住了 ${chosen.name ?? name} 的位置，现在可以拖过去了。`, "ok");
-        refreshTarget();
-      } else if (chosen.error) {
-        say(chosen.error, "warn");
-      } else {
-        say(`没有指定 ${name} 的位置，这次没有发送。`);
-      }
-    },
-    [api, refreshTarget, say],
-  );
+  useEffect(() => {
+    let active = true;
+    bridge().then(async backend => {
+      if (!active) return;
+      setApi(backend);
+      if (backend.appearance) void backend.appearance().then(setTheme).catch(warn);
+      const [current] = await Promise.all([backend.current(), refresh(backend)]);
+      if (!active) return;
+      if (current.ok) { setOpened(current); setPage("all"); }
+      else if (current.error) say(current.error, "warn");
+      setReady(true);
+    }).catch(e => { if (active) warn(e); });
+    return () => { active = false; };
+  }, [refresh, say, warn]);
 
   useEffect(() => {
     if (!api) return;
-    let alive = true;
-    const look = () => api.target().then((t) => alive && setTarget(t));
-    look();
-    const timer = setInterval(look, 3000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
+    let active = true;
+    let timer = 0;
+    const check = async () => {
+      const t = await api.target().catch(() => null);
+      if (!active) return;
+      setTarget(t);
+      timer = window.setTimeout(check, 3500);
     };
+    void check();
+    return () => { active = false; window.clearTimeout(timer); };
   }, [api]);
 
-  const openProject = useCallback(
-    async (path: string) => {
-      if (!api) return null;
-      setBusy(true);
-      say("正在读工程…");
-      const result = await api.open(path);
-      setBusy(false);
+  const open = useCallback((path?: string, favorite?: FavoriteView, reload = false) => {
+    if (!api) return;
+    void run(path ? "正在读取工程…" : "正在选择工程…", async () => {
+      const result = path ? await api.open(path) : await api.open_file();
       if (!result.ok) {
-        say(result.error || "读不了这个工程。", "warn");
-        return null;
+        if (result.error) say(result.error, "warn");
+        return;
       }
       setOpened(result);
-      setSelected([]);
-      setView("clips");
-      setFilter("");
-      say(result.summary);
-      refresh();
-      return result;
-    },
-    [api, refresh, say],
-  );
-
-  const toggleStar = useCallback(
-    async (key: string) => {
-      if (!api) return;
-      const on = await api.star(key);
-      setOpened((was) =>
-        was ? { ...was, clips: was.clips.map((c) => (c.key === key ? { ...c, starred: on } : c)) } : was,
-      );
-      const name = opened?.clips.find((c) => c.key === key)?.name ?? key;
-      say(on ? `已收藏「${name}」，在「工程列表」里点它就能直接回到这里。` : `已取消收藏「${name}」。`, "ok");
-      refresh();
-    },
-    [api, opened, refresh, say],
-  );
-
-  const toggle = useCallback((key: string, event: MouseEvent) => {
-    const wide = event.ctrlKey || event.metaKey || event.shiftKey;
-    setSelected((was) => {
-      if (wide) return was.includes(key) ? was.filter((k) => k !== key) : [...was, key];
-      return was.length === 1 && was[0] === key ? [] : [key];
+      if (!reload) { change("all"); setFxOnly(true); }
+      else { setSelected([]); say("工程已重新载入", "ok"); }
+      if (favorite) {
+        const found = result.clips.find(c => c.key === favorite.key);
+        if (found) {
+          if (found.enabled) setSelected([found.key]);
+          jumping.current = found.key;
+        } else say("这个工程中已找不到该收藏。", "warn");
+      }
+      await refresh(api);
     });
-  }, []);
-
-  const [drag, setDrag] = useState<DragPreview | null>(null);
-  const [insertsNote, setInsertsNote] = useState("");
-
-  const saveInserts = useCallback(
-    async (target: Bridge | null, name: string) => {
-      if (!target) return;
-      setInsertsNote("正在生成…");
-      const result = await target.export_inserts();
-      if (!result.ok) {
-        setInsertsNote("");
-        say(result.error || "这些轨道没能生成预设。", "warn");
-        return;
-      }
-      const failed = result.failures?.length ? `，${result.failures.length} 条没成功` : "";
-      const kept = result.reused ? "已经有了，直接打开：" : "";
-      setInsertsNote(`${kept}${result.count} 个 .fst · ${result.folder}${failed}`);
-      say(result.reused
-        ? `这个工程已经存过 ${result.count} 个 .fst，直接打开文件夹`
-        : `${result.count} 个混音台预设已存到 ${result.folder}`, "ok");
-      void target.reveal(result.folder);
-      void name;
-    },
-    [say],
-  );
-
-  const reportDrop = useCallback(
-    (result: SendResult) => {
-      setDrag(null);
-      if (!result.ok) {
-        say(result.error || "这次拖放没有发送。", "warn");
-        if (result.needPath) void askForProject(result.needPath);
-        return;
-      }
-      const names = (result.files ?? []).map((f) => f.split(/[\\/]/).pop()).join("、");
-      say(`拖进 FL 了：${names || "1 个文件"}`, "ok");
-      refreshTarget();
-    },
-    [askForProject, say, refreshTarget],
-  );
-
-  /** 混音台卡片点一下：把这条轨道导出的 .fst 在资源管理器里选中，用户直接拖进 FL。 */
-  const revealInsert = useCallback(
-    async (target: Bridge | null, number: number) => {
-      if (!target) return;
-      const result = await target.reveal_insert(number);
-      if (!result.ok) {
-        say(result.error || "没找到这条轨道的预设文件。", "warn");
-        return;
-      }
-      say(`已在文件夹里选中 ${result.name ?? "这条轨道的预设"}，拖进 FL 就是这条轨道。`, "ok");
-    },
-    [say],
-  );
-
-  const send = useCallback(
-    async (keys: string[]) => {
-      if (!api || !keys.length) {
-        say("还没选东西。先点一张卡片。", "warn");
-        return;
-      }
-      setBusy(true);
-      say("正在准备交给 FL…（Pattern 会先存一次 FL 工程，这样才知道新通道的编号）");
-      const result = await api.send(keys);
-      setBusy(false);
-      if (!result.ok) {
-        say(result.error || "发送没有完成。", "warn");
-        if (result.needPath) await askForProject(result.needPath);
-        return;
-      }
-      say(`已发送 ${result.files?.length ?? keys.length} 个文件：${(result.files ?? []).map((f) => f.split(/[\\/]/).pop()).join("、")}`, "ok");
-      refreshTarget();
-    },
-    [api, say, refreshTarget],
-  );
-
-  const merge = useCallback(
-    async (keys: string[]) => {
-      if (!api || !keys.length) {
-        say("还没选东西。先点一张卡片。", "warn");
-        return;
-      }
-      setBusy(true);
-      say("正在合并…");
-      const result = await api.merge(keys);
-      setBusy(false);
-      say(result.ok ? `已合并到 ${result.path}（+${result.channels} 通道，+${result.patterns} Pattern）` : result.error || "合并没有完成。", result.ok ? "ok" : "warn");
-    },
-    [api, say],
-  );
-
-  const openFavorite = useCallback(
-    async (fav: FavoriteView) => {
-      let live = opened;
-      if (!live || live.path !== fav.path) live = await openProject(fav.path);
-      if (!live) return;
-      setSelected([fav.key]);
-      say(`已跳到「${fav.label}」。`);
-      requestAnimationFrame(() => {
-        document.querySelector(`[data-key="${fav.key}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-      });
-    },
-    [opened, openProject, say],
-  );
+  }, [api, change, refresh, run, say]);
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelected([]);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    if (jumping.current) {
+      scroller.current?.querySelector('[data-key="' + CSS.escape(jumping.current) + '"]')?.scrollIntoView({ block: "center" });
+      jumping.current = "";
+    }
+  }, [opened, page]);
 
   useEffect(() => {
-    // A press that ends outside the page (or after the window loses focus) would leave the
-    // floating chip on screen forever, so drop it whenever the window stops being the target.
-    const clear = () => setDrag(null);
-    window.addEventListener("blur", clear);
-    window.addEventListener("pointercancel", clear);
-    return () => {
-      window.removeEventListener("blur", clear);
-      window.removeEventListener("pointercancel", clear);
-    };
-  }, []);
+    const handle = (e: Event) => { setDropping(false); if (!blocked) open((e as CustomEvent<string>).detail); };
+    window.addEventListener("project-drop", handle);
+    return () => window.removeEventListener("project-drop", handle);
+  }, [blocked, open]);
 
-  const clips = useMemo(() => {
-    const all = opened?.clips ?? [];
-    const needle = filter.trim().toLowerCase();
-    return all.filter(
-      (c) =>
-        belongs(c, category) && (!needle || `${c.name} ${c.detail}`.toLowerCase().includes(needle)),
-    );
-  }, [opened, filter, category]);
-
-  const counts = useMemo(() => {
-    const all = opened?.clips ?? [];
-    return {
-      all: all.length,
-      notes: all.filter((c) => belongs(c, "notes")).length,
-      plain: all.filter((c) => belongs(c, "plain")).length,
-      automation: all.filter((c) => belongs(c, "automation")).length,
-      mixer: opened?.mixer?.length ?? 0,
-    };
-  }, [opened]);
-
-  /** 换分类时把旧的一页留在下面，让它顺着方向滑走（iOS 分段控件那套逻辑）。 */
-  const [switching, setSwitching] = useState<{ clips: ClipView[]; dir: 1 | -1 } | null>(null);
-
-  const pick = useCallback(
-    (next: Category) => {
-      if (next === category) return;
-      const order = CATEGORIES.map(([id]) => id);
-      const dir: 1 | -1 = order.indexOf(next) > order.indexOf(category) ? 1 : -1;
-      setSwitching(clips.length ? { clips, dir } : null);
-      setEnter({ dir });
-      setCategory(next);
-    },
-    [category, clips],
-  );
-
-  /** 哪一页正在进场、从哪边来；进场动画和分类切换共用它。 */
-  const [enter, setEnter] = useState<{ dir: 1 | -1 } | null>(null);
-
-  useEffect(() => {
-    if (!switching) return;
-    const timer = window.setTimeout(() => setSwitching(null), 360);
-    return () => window.clearTimeout(timer);
-  }, [switching]);
-
-  useEffect(() => {
-    if (!enter) return;
-    const timer = window.setTimeout(() => setEnter(null), 380);
-    return () => window.clearTimeout(timer);
-  }, [enter]);
-
-  /** 工程列表和 Pattern 列表互为来回：在哪儿点就回另一边。 */
-  const toggleView = useCallback(() => {
-    if (view === "projects") {
-      if (!opened) return;
-      setEnter({ dir: -1 });
-      setView("clips");
+  const pickTarget = () => api && run("请选择 FL 正在使用的工程…", async () => {
+    const result = await api.pick_project();
+    if (result.ok) { setTarget(await api.target()); say("已关联 " + result.name, "ok"); }
+    else if (result.error) say(result.error, "warn");
+  });
+  const reload = () => {
+    if (!api) return;
+    if (library) void run("正在刷新…", () => refresh(api));
+    else if (opened) open(opened.path, undefined, true);
+  };
+  const star = (key: string) => api && run("正在更新收藏…", async () => {
+    const starred = await api.star(key);
+    setOpened(prev => prev && { ...prev, clips: prev.clips.map(c => c.key === key ? { ...c, starred } : c) });
+    await refresh(api);
+    say(starred ? "已加入我的收藏" : "已取消收藏", "ok");
+  });
+  const report = (result: SendResult) => {
+    setDrag(null);
+    if (result.cancelled) {
+      if (mixer) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
+      else setNotice(null);
       return;
     }
-    setSwitching(clips.length ? { clips, dir: 1 } : null);
-    setEnter({ dir: 1 });
-    setView("projects");
-  }, [clips, opened, view]);
-
-  return (
-    <div className={`app${drag ? " dragging" : ""}`}>
-      <div className="sky" aria-hidden="true" />
-      <div className="grain" aria-hidden="true" />
-      {drag && (
-        <div className="drag-chip" style={{ left: drag.x + 16, top: drag.y + 12 }}>
-          <span className="drag-chip-bar" style={{ background: drag.color }} />
-          <span className="drag-chip-name">{drag.name}</span>
-          <span className="drag-chip-hint">松手放进 FL</span>
-        </div>
-      )}
-
-      <header className="topbar">
-        <div className="brand pywebview-drag-region">
-          <span className="mark">◧</span>
-          <span className="name">FL Transfer</span>
-        </div>
-        <div className="where pywebview-drag-region">
-          {opened ? (
-            <>
-              <span className="path">{opened.path}</span>
-              <span className="meta">{opened.summary}</span>
-            </>
-          ) : (
-            <span className="meta">还没有打开工程</span>
-          )}
-        </div>
-        <div className="acting">
-          <button className="ghost" onClick={openFile} disabled={busy} title="挑一个 .flp 或 .zip">
-            打开工程…
-          </button>
-          <button
-            className="ghost"
-            onClick={toggleView}
-            disabled={busy || (view === "projects" && !opened)}
-            title={view === "projects" ? "回到这张工程的 Pattern" : "看别的工程"}
-          >
-            {view === "projects" ? "回到 Pattern" : "工程列表"}
-          </button>
-          <button className="ghost" onClick={refresh} disabled={busy}>
-            刷新
-          </button>
-          <button className="primary" onClick={() => send(selected)} disabled={busy || view !== "clips"}>
-            发送到 FL
-          </button>
-          <button className="ghost" onClick={() => merge(selected)} disabled={busy || view !== "clips"}>
-            合并到工程文件
-          </button>
-        </div>
-        <WindowKeys api={api} />
-      </header>
-
-      <main className="stage">
-        {view === "projects" ? (
-          <div className={`page${enter ? (enter.dir > 0 ? " in-right" : " in-left") : ""}`}>
-            {favorites.length > 0 && (
-              <section className="band">
-                <h2>
-                  收藏 <em>{favorites.length}</em>
-                </h2>
-                <div className="favorites">
-                  {favorites.map((fav) => (
-                    <GlassCard
-                      key={`${fav.path}|${fav.key}`}
-                      radius={12}
-                      className="favorite"
-                      onClick={() => openFavorite(fav)}
-                      title={fav.path}
-                      dim={!fav.exists}
-                    >
-                      <span className="star on">★</span>
-                      <span className="fav-name">{fav.name}</span>
-                      <span className="fav-meta">
-                        {KIND(fav)} · {fav.project}
-                      </span>
-                    </GlassCard>
-                  ))}
-                </div>
-              </section>
-            )}
-            <section className="band">
-              <h2>
-                工程 <em>{projects.length}</em>
-              </h2>
-              <div className="projects">
-                {projects.length === 0 && (
-                  <p className="empty-note">
-                    这里只放你打开过的工程。点上面的「打开工程…」挑一个 .flp 或 .zip，
-                    之后它就会留在这儿。
-                  </p>
-                )}
-                {projects.map((entry) => (
-                  <GlassCard
-                    key={entry.path}
-                    radius={14}
-                    className="project"
-                    selected={entry.open}
-                    dim={entry.missing}
-                    onDoubleClick={() => openProject(entry.path)}
-                    onClick={() => openProject(entry.path)}
-                    title={entry.path}
-                  >
-                    <div className="p-name">{entry.name}</div>
-                    <div className="p-folder">{entry.folder}</div>
-                    <div className="p-meta">
-                      <span>
-                        {sizeText(entry.size)} · {stamp(entry.mtime)}
-                      </span>
-                      <span className="p-tag">
-                        {entry.stars > 0 && <b>★ {entry.stars}</b>}
-                        {entry.open && <i>正在看</i>}
-                      </span>
-                    </div>
-                  </GlassCard>
-                ))}
-              </div>
-            </section>
-          </div>
-        ) : (
-          <>
-            <div className="toolbar">
-              <input
-                className="search"
-                placeholder="按名字找 Pattern 或通道"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              />
-              <span className="count">
-                {clips.length} / {opened?.clips.length ?? 0}
-              </span>
-              <button className="link" onClick={() => setSelected([])} disabled={!selected.length}>
-                清空选择
-              </button>
-            </div>
-            <nav className="chips" aria-label="分类">
-              {CATEGORIES.map(([id, label]) => (
-                <button
-                  key={id}
-                  className={`chip${category === id ? " on" : ""}`}
-                  onClick={() => pick(id)}
-                  aria-pressed={category === id}
-                >
-                  {label}
-                  {id !== "all" && <em>{counts[id as "notes" | "plain" | "automation" | "mixer"]}</em>}
-                </button>
-              ))}
-            </nav>
-            <div className="clips-viewport">
-              {switching && (
-                <div
-                  className={`clips leaving ${switching.dir > 0 ? "out-left" : "out-right"}`}
-                  aria-hidden="true"
-                >
-                  {switching.clips.map((clip) => (
-                    <div
-                      key={clip.key}
-                      className="ghost-card"
-                      style={{ "--rail": rgb(clip.color) } as React.CSSProperties}
-                    >
-                      <span>{clip.name}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div
-                className={`clips entering${enter ? (enter.dir > 0 ? " in-right" : " in-left") : ""}`}
-              >
-                {category === "mixer" ? (
-                  (opened?.mixer ?? []).length === 0 ? (
-                    <p className="empty-note">这个工程里读不到混音台。</p>
-                  ) : (
-                    <>
-                      <div className="mixer-tools">
-                        <button
-                          type="button"
-                          className="tool-pill"
-                          disabled={!api}
-                          onClick={() => void saveInserts(api, opened?.name ?? "")}
-                        >
-                          全部存成 .fst
-                        </button>
-                        <span className="mixer-hint">
-                          {insertsNote || "存好后从文件夹拖进 FL，落点就是那条轨道"}
-                        </span>
-                      </div>
-                      {(opened?.mixer ?? []).map((insert) => (
-                        <InsertCard
-                          key={insert.number}
-                          insert={insert}
-                          onReveal={() => revealInsert(api, insert.number)}
-                        />
-                      ))}
-                    </>
-                  )
-                ) : (
-                  clips.map((clip) => (
-                    <ClipCard
-                      key={clip.key}
-                      api={api}
-                      clip={clip}
-                      selected={selected.includes(clip.key)}
-                      onSelect={(event) => toggle(clip.key, event)}
-                      onStar={() => toggleStar(clip.key)}
-                      onDropped={(result) => reportDrop(result)}
-                      onPull={setDrag}          
-                    />
-                  ))
-                )}
-              </div>
-            </div>
-          </>
-        )}
-      </main>
-
-      <footer className={`statusbar tone-${tone}`}>
-        <span className="status">{status}</span>
-        <span className={`target ${target?.running ? "ok" : "off"}`}>
-          {!target ? "正在找 FL…" : target.running ? "FL 已打开" : "FL 没打开"}
-        </span>
-        <span className="hint">
-          {target?.needPath ? (
-            <button className="pick" onClick={() => askForProject(target.needPath ?? "")}>
-              FL 里开着 {target.needPath}，点这里指定它的位置
-            </button>
-          ) : category === "mixer" && view === "clips" ? (
-            "点卡片 → 在文件夹里选中这条轨道的 .fst，拖进 FL 就进对应插入"
-          ) : (
-            "拖到 FL 就发送；点卡片选中，Ctrl / Shift 点可多选；Esc 清空"
-          )}
-        </span>
-      </footer>
-    </div>
-  );
-}
-
-function KIND(fav: FavoriteView): string {
-  return fav.isPattern ? "Pattern" : "通道";
-}
-
-/**
- * The window has no system frame, so these three buttons stand in for it.  The drag strip is the
- * `.pywebview-drag-region` brand / path area inside the top bar — pywebview moves the window when
- * a drag starts on an element (or inside one) carrying that class.
- */
-function WindowKeys({ api }: { api: Bridge | null }) {
-  return (
-    <div className="winkeys">
-      <button className="winkey" title="最小化" onClick={() => api?.window_minimize()}>
-        ─
-      </button>
-      <button className="winkey" disabled title="这个窗口不放大">
-        ▢
-      </button>
-      <button className="winkey winkey-close" title="关闭" onClick={() => api?.window_close()}>
-        ✕
-      </button>
-    </div>
-  );
-}
-
-/** 一个混音台 insert：名字、路由来的通道数、挂着的效果器链。点一下在文件夹里选中它的 .fst。 */
-function InsertCard({
-  insert,
-  onReveal,
-}: {
-  insert: InsertView;
-  onReveal: () => void;
-}) {
-  const head = insert.number === 0 ? "rgb(240 162 74)" : "rgb(146 170 182)";
-  return (
-    <GlassCard
-      className="clip insert-card reveal-card"
-      onClick={onReveal}
-      title="点一下，在文件夹里选中这条轨道的 .fst，直接拖进 FL 对应轨道"
-      style={{ "--rail": head } as React.CSSProperties}
-    >
-      <div className="clip-head">
-        <span className="chip" style={{ color: head }}>
-          ⇥
-        </span>
-        <span className="clip-name">{insert.label}</span>
-        <span className="clip-detail">
-          {insert.channels ? `${insert.channels} 个通道` : "没有通道"}
-        </span>
-      </div>
-      <div className="insert-body">
-        {insert.slots.length === 0 ? (
-          <span className="empty">没有效果器</span>
-        ) : (
-          insert.slots.map((slot) => (
-            <span key={slot.index} className="insert-slot">
-              <em>{slot.index + 1}</em>
-              {slot.label}
-            </span>
-          ))
-        )}
-      </div>
-    </GlassCard>
-  );
-}
-
-/**
- * Pull a card towards FL Studio: a browser cannot start a real OS drag, so the press is reported
- * to the window instead and it watches the pointer — letting go over FL is the drop.  The window
- * drops plain clicks by itself (the pointer has to travel before it counts).
- */
-function usePullToDrop({
-  api,
-  key,
-  label,
-  color,
-  enabled,
-  onDropped,
-  onPull,
-}: {
-  api: Bridge | null;
-  key: string;
-  label: string;
-  color: string;
-  enabled: boolean;
-  onDropped: (result: SendResult) => void;
-  onPull: (preview: DragPreview | null) => void;
-}) {
-  const [pulling, setPulling] = useState(false);
-  const watch = useRef(0);
-
-  function armPull(event: React.PointerEvent) {
-    if (!api || !enabled || event.button !== 0) return;
-    api.drag_begin(key).then((started) => {
-      if (!started.ok) onDropped(started);
-    });
-    const lift = () => {
-      setPulling(true);
-      onPull({ x: event.clientX, y: event.clientY, name: label, color });
-    };
-    const follow = (move: PointerEvent) => {
-      if (move.buttons === 0) return;
-      onPull({ x: move.clientX, y: move.clientY, name: label, color });
-    };
-    const show = window.setTimeout(lift, 120);                     // a quick click never lifts
-    window.addEventListener("pointermove", follow);
-    let until = 0;                                                 // 0 = wait for the drop
-    const stop = () => {
-      window.clearInterval(watch.current);
-      window.clearTimeout(show);
-      window.removeEventListener("pointermove", follow);
-      setPulling(false);
-      onPull(null);
-    };
-    window.clearInterval(watch.current);
-    watch.current = window.setInterval(async () => {
-      const result = (await api.drag_result()) as SendResult | Record<string, never>;
-      if (result && Object.keys(result).length) {
-        stop();
-        onDropped(result as SendResult);
-      } else if (until && Date.now() > until) {
-        stop();                                                 // cancelled inside the window
-      }
-    }, 200);
-
-    const release = () => {
-      window.removeEventListener("pointerup", release);
-      api?.drag_cancel();                                       // let go inside the window
-      until = Date.now() + 1500;                                // one last look, then give up
-    };
-    window.addEventListener("pointerup", release);
-  }
-
-  useEffect(() => () => window.clearInterval(watch.current), []);
-  return { pulling, armPull };
-}
-
-function ClipCard({
-  api,
-  clip,
-  selected,
-  onSelect,
-  onStar,
-  onDropped,
-  onPull,
-}: {
-  api: Bridge | null;
-  clip: ClipView;
-  selected: boolean;
-  onSelect: (event: MouseEvent) => void;
-  onStar: () => void;
-  onDropped: (result: SendResult) => void;
-  onPull: (preview: DragPreview | null) => void;
-}) {
-  const head = rgb(clip.color);
-  const { pulling, armPull } = usePullToDrop({
-    api,
-    key: clip.key,
-    label: clip.name,
-    color: head,
-    enabled: clip.enabled,
-    onDropped,
-    onPull,
+    if (!result.ok) {
+      say(result.error || "本次操作没有完成。", "warn");
+      if (result.needPath && api) void api.target().then(setTarget).catch(warn);
+    } else if (result.path) {
+      const missing = result.missing?.length || 0;
+      say("已另存为 " + result.path + (missing ? " · 缺少 " + missing + " 个采样" : ""), missing ? "warn" : "ok");
+    } else {
+      say((mixer ? "已拖出 " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
+    }
+  };
+  const send = (merge: boolean) => api && selected.length && run(merge ? "正在合并到新工程…" :
+    selected.some(k => k.startsWith("p")) ? "正在保存 FL 当前工程并发送 Pattern…" : "正在发送到 FL…",
+    async () => report(await (merge ? api.merge(selected) : api.send(selected))));
+  const reveal = (number: number) => api && run("正在定位预设…", async () => {
+    const r = await api.reveal_insert(number);
+    say(r.ok ? "已定位 " + r.name : r.error || "找不到预设文件。", r.ok ? "ok" : "warn");
+  });
+  const exportAll = () => api && run("正在导出混音台预设…", async () => {
+    const r = await api.export_inserts();
+    if (!r.ok) { say(r.error || "导出失败。", "warn"); return; }
+    const shown = await api.reveal(r.folder);
+    const failed = r.failures?.length;
+    say((r.reused ? "已复用 " : "已导出 ") + r.count + " 个预设 · " + r.folder +
+      (failed ? " · " + failed + " 条失败" : "") + (shown.ok ? "" : " · 文件夹未打开"),
+      failed || !shown.ok ? "warn" : "ok");
   });
 
-  return (
-    <GlassCard
-      radius={13}
-      className={`clip${pulling ? " pulling" : ""}`}
-      selected={selected}
-      dim={!clip.enabled}
-      onClick={onSelect}
-      onPointerDown={armPull}
-      title={clip.enabled ? `${clip.name}（拖到 FL 窗口里直接发送）` : clip.whyNot}
-      style={{ "--rail": head } as React.CSSProperties}
-    >
-      <div className="clip-head">
-        <span className="chip" style={{ color: head }}>
-          {clip.automation ? "⤳" : (ICON[clip.kind] ?? "•")}
-        </span>
-        <span className="clip-name">{clip.name}</span>
-        <span className="clip-detail">{clip.detail}</span>
-        <button
-          className={`star${clip.starred ? " on" : ""}`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onStar();
-          }}
-          title={clip.starred ? "取消收藏" : "收藏"}
-        >
-          ★
-        </button>
+  const q = filter.trim().toLowerCase();
+  const counts = useMemo(() => {
+    const all = opened?.clips ?? [];
+    return { projects: projects.length, favorites: stars.length, all: all.length, notes: all.filter(hasNotes).length,
+      plain: all.filter(plain).length, automation: all.filter(c => c.automation).length, mixer: opened?.mixer.length || 0 };
+  }, [opened, projects, stars]);
+  const items = useMemo(() => (opened?.clips ?? []).filter(c =>
+    (page === "all" || (page === "notes" && hasNotes(c)) || (page === "plain" && plain(c)) ||
+      (page === "automation" && c.automation)) && matches(q, c.name, c.detail, c.sampleName)), [opened, page, q]);
+  const withFx = opened?.mixer.filter(t => t.slots.length).length || 0;
+  const filteringFx = fxOnly && withFx > 0;
+  const inserts = (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0) &&
+    matches(q, t.number, String(t.number).padStart(2, "0"), t.label, ...t.slots.flatMap(s => [s.label, s.plugin])));
+  const entries = projects.filter(p => matches(q, p.name, p.folder));
+  const bookmarks = stars.filter(f => matches(q, f.name, f.project));
+  const resultCount = page === "projects" ? entries.length : page === "favorites" ? bookmarks.length : mixer ? inserts.length : items.length;
+  const input = (text: string) => { setFilter(text); setSelected([]); scroller.current?.scrollTo(0, 0); };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); if (!blocked) open(); }
+      if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.select(); }
+      if (e.key === "Escape") {
+        if (filter) input("");
+        else { setSelected([]); setNotice(null); search.current?.blur(); }
+      }
+      if (ctrl && e.key.toLowerCase() === "a" && !library && !mixer && document.activeElement !== search.current) {
+        e.preventDefault(); setSelected(items.filter(c => c.enabled).map(c => c.key));
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [blocked, filter, items, library, mixer, open]);
+
+  const navItem = ([id, title, icon]: typeof nav[number]) =>
+    <button key={id} className="nav-item" aria-current={id === page ? "page" : undefined}
+      title={title} onClick={() => change(id)} disabled={blocked}>
+      <Icon name={icon}/><span>{title}</span><small>{counts[id]}</small>
+    </button>;
+  const hint = library ? "可直接拖入 .flp 或 .zip 工程" : mixer ?
+    "按住预设卡片，拖到 FL 混音台的目标轨道" : selected.length ?
+      "已选择 " + selected.length + " 项 · 按 Esc 清空" : "按住卡片拖到 FL，按 Ctrl 或 Shift 点击可多选";
+  const location = nav.find(n => n[0] === page)![1];
+
+  return <div className={"app" + (compact ? " compact" : "") + (drag ? " dragging" : "")} data-theme={theme}
+    onPointerMove={event => {
+      if (event.buttons || event.pointerType !== "mouse") return;
+      const card = (event.target as Element).closest<HTMLElement>(".clip,.insert,.welcome-card");
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty("--shine-x", event.clientX - rect.left + "px");
+      card.style.setProperty("--shine-y", event.clientY - rect.top + "px");
+    }}
+    onDragOver={e => {
+      e.preventDefault();
+      if (document.querySelector(".insert.pulling") || blocked) { e.dataTransfer.dropEffect = "none"; return; }
+      if (e.dataTransfer.types.includes("Files")) { e.dataTransfer.dropEffect = "copy"; setDropping(true); }
+    }}
+    onDragLeave={e => { if (!e.relatedTarget) setDropping(false); }}
+    onDrop={e => {
+      e.preventDefault(); setDropping(false);
+      if (document.querySelector(".insert.pulling")) return;
+      const files = e.dataTransfer.files;
+      if (files.length !== 1 || !/\.(flp|zip)$/i.test(files[0].name)) say("请一次拖入一个 .flp 或 .zip 工程。", "warn");
+    }}>
+    <div className="wallpaper" aria-hidden/>
+    <header className="titlebar">
+      <div className="brand pywebview-drag-region"><Brand/>FL Transfer</div>
+      {!starting && ready && <button className="icon-btn panel-toggle" title={compact ? "展开侧栏" : "收起侧栏"}
+        onClick={() => setCompact(v => !v)}><Icon name="panel" size={17}/></button>}
+      <div className="title-space pywebview-drag-region">
+        {opened && <span className="title-project ellipsis" title={opened.path}>{opened.name}</span>}
       </div>
-      <div className="clip-figure">
-        {clip.kind === "audio" && clip.sample && api ? (
-          <WaveStrip api={api} sample={clip.sample} ink="rgba(190,220,235,0.72)" />
-        ) : clip.notes.length ? (
-          <NoteStrip clip={clip} ink="rgba(236,242,246,0.82)" />
-        ) : (
-          <span className="empty">
-            {clip.automation
-              ? "自动化曲线 · 随通道一起走"
-              : clip.kind === "plugin"
-                ? "插件 · 只传通道状态"
-                : "没有可画的音符"}
-          </span>
-        )}
-      </div>
-    </GlassCard>
-  );
+      <button className="appearance icon-btn" aria-label="切换玻璃配色"
+        title={"当前配色 · " + ["潮汐", "暮紫", "烟晶"][theme] + "，点击切换"} onClick={() => {
+          const next = (theme + 1) % 3;
+          setTheme(next);
+          if (api?.appearance) void api.appearance(next).catch(warn);
+        }}><span/></button>
+      <span className={"connection" + (target?.running ? " online" : "")} title={target?.target?.name || target?.error}>
+        <i/>{!target ? "正在检测 FL" : target.running ? "FL Studio 已打开" : "FL Studio 未打开"}
+      </span>
+      <WindowButtons api={api}/>
+    </header>
+
+    {!ready ? <div className="loading">{notice?.text || "正在连接桌面窗口…"}</div> :
+      starting ? <main className="welcome">
+        <Glass className="welcome-card" radius={40} scale={62} bevelDepth={22} aberration={6} frost={3.5} tint={0.06}>
+          <div className="emblem"><Brand/></div>
+          <h1>打开 FL Studio 工程</h1>
+          <p>拖入 .flp 或 .zip，浏览素材与混音台预设</p>
+          <button className="primary" disabled={blocked} onClick={() => open()}><Icon name="open"/>选择工程文件</button>
+          <small>Ctrl + O</small>
+        </Glass>
+      </main> :
+      <div className="workspace">
+        <Glass as="aside" radius={28} scale={54} bevelDepth={19} aberration={4} frost={4} tint={0.055}>
+          <button className="primary open-btn" disabled={blocked} onClick={() => open()} title="打开工程 (Ctrl + O)">
+            <Icon name="plus" size={19}/><span>打开工程</span><kbd>Ctrl O</kbd>
+          </button>
+          <nav aria-label="资料库">{nav.slice(0, 2).map(navItem)}</nav>
+          {opened && <>
+            <div className="rule"/>
+            <div className="section-label">当前工程</div>
+            <nav aria-label="工程内容">{nav.slice(2).map(navItem)}</nav>
+            <div className="source" title={opened.path}>
+              <div><Icon name="file" size={16}/><strong className="ellipsis">{opened.name}</strong></div>
+              <p>{opened.summary.split(" · ")[0]}</p>
+              <p>{opened.channelCount} 通道 · {opened.patternCount} Pattern</p>
+            </div>
+          </>}
+        </Glass>
+        <main className="content">
+          <div className="content-head">
+            <h1>{location}</h1>
+            <button className="icon-btn refresh" title={library ? "刷新列表" : "从磁盘重新读取工程"} disabled={blocked} onClick={reload}>
+              <Icon name="refresh" size={16}/></button>
+            <div className="spacer"/>
+            {mixer ? <Glass as="button" className="secondary" radius={21} scale={21} frost={1.7} bevelDepth={8} disabled={blocked || !counts.mixer} onClick={exportAll}>
+                <Icon name="export" size={16}/>导出全部 .fst</Glass> :
+              !library ? <>
+                {selected.length > 0 && <button className="clear" title="清空选择" onClick={() => setSelected([])}>
+                  已选 {selected.length}<Icon name="close" size={14}/></button>}
+                <button className="secondary" disabled={blocked || !selected.length} onClick={() => send(true)}
+                  title="选择另一个 .flp，合并后另存为新工程"><Icon name="merge" size={16}/>合并到工程</button>
+                <button className="primary send" disabled={blocked || !selected.length} onClick={() => send(false)}
+                  title="发送 Pattern 前会先保存目标工程"><Icon name="send" size={15}/>发送到 FL</button>
+              </> : null}
+          </div>
+          <div className="tools">
+            <Glass as="label" className="search" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.02}>
+              <Icon name="search" size={17}/>
+              <input ref={search} placeholder={mixer ? "搜索轨道或效果器" : library ? "搜索" + (page === "favorites" ? "收藏或工程" : "工程名称或路径") : "搜索素材或插件"}
+                value={filter} onChange={e => input(e.target.value)}/>
+              {filter ? <button className="icon-btn" onClick={() => input("")} title="清除搜索"><Icon name="close" size={15}/></button> : <kbd>Ctrl F</kbd>}
+            </Glass>
+            {mixer && <Glass className="segments" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.04}>
+              <button aria-pressed={filteringFx} disabled={!withFx} onClick={() => { setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>有效果器 <b>{withFx}</b></button>
+              <button aria-pressed={!filteringFx} onClick={() => { setFxOnly(false); scroller.current?.scrollTo(0, 0); }}>全部轨道 <b>{counts.mixer}</b></button>
+            </Glass>}
+            <div className="spacer"/>
+            <small className="result-count">{q ? "匹配 " : "共 "}{resultCount} {mixer ? "条" : "项"}</small>
+          </div>
+          <div key={page} ref={scroller} className="scroller">
+            {!resultCount ? <Blank icon={q ? "search" : page === "favorites" ? "star" : mixer ? "mixer" : "all"}
+              text={q ? "没有匹配的结果" : page === "favorites" ? "点素材卡片上的星标，把它收藏到这里" :
+                mixer ? "当前工程中没有可读取的混音台轨道" : "此分类下没有素材"} reset={q ? () => input("") : undefined}/> :
+              page === "projects" ? <Glass radius={25} scale={45} bevelDepth={18} frost={4} className="library-list">
+                {entries.map(p => <button className="file-row" key={p.path} title={p.path} disabled={p.missing || blocked} onClick={() => open(p.path)}>
+                  <span className={"file-type" + (/\.zip$/i.test(p.name) ? " zip" : "")}>{p.name.slice(-3).toUpperCase()}</span>
+                  <span className="file-body"><strong className="ellipsis">{p.name}</strong><span className="ellipsis">{p.missing ? "文件已移动或删除" : p.folder}</span></span>
+                  {p.open && <span className="tag">已打开</span>}
+                  {p.stars > 0 && <span className="fav-count"><Icon name="star" size={13} filled/>{p.stars}</span>}
+                  <span className="file-size">{!p.missing && size(p.size)}</span>
+                  <span className="file-date">{!p.missing && date.format(p.mtime * 1000)}</span><Icon name="next" size={14}/>
+                </button>)}
+              </Glass> : page === "favorites" ? <Glass radius={25} scale={45} bevelDepth={18} frost={4} className="library-list">
+                {bookmarks.map(f => <button className="file-row" key={f.path + "|" + f.key} title={f.path} disabled={blocked || !f.exists} onClick={() => open(f.path, f)}>
+                  <span className="file-type favorite"><Icon name={f.isPattern ? "notes" : "wave"} size={20}/></span>
+                  <span className="file-body"><strong className="ellipsis">{f.name}</strong><span className="ellipsis">{f.exists ? f.project : "找不到来源工程"}</span></span>
+                  <span>{f.isPattern ? "Pattern" : "通道"}</span><Icon name="next" size={14}/>
+                </button>)}
+              </Glass> : mixer ? <div className="grid inserts">
+                {inserts.map(item => <InsertCard key={item.number} item={item} api={api!} source={opened!.path}
+                  disabled={blocked} report={report} reveal={() => reveal(item.number)}/>)}
+              </div> : <div className="grid clips">
+                {items.map(c => <ClipCard key={c.key} clip={c} api={api!} disabled={blocked} report={report} preview={setDrag}
+                  selected={selected.includes(c.key)} star={() => star(c.key)}
+                  select={e => setSelected(was => e.ctrlKey || e.shiftKey || e.metaKey ?
+                    was.includes(c.key) ? was.filter(k => k !== c.key) : [...was, c.key] :
+                    was.length === 1 && was[0] === c.key ? [] : [c.key])}/>)}
+              </div>}
+          </div>
+        </main>
+      </div>}
+    {ready && (!starting || notice || busy || target?.needPath) && <footer>
+      <span className={"status " + (busy ? "info" : notice?.kind || "")} role="status" title={busy || notice?.text || hint}>
+        <Icon name={busy ? "refresh" : notice?.kind === "warn" ? "warning" : notice?.kind === "ok" ? "check" : mixer ? "pointer" : "open"} size={15}/>
+        <span className="ellipsis">{busy || notice?.text || hint}</span>
+      </span>
+      {notice && !busy && <button className="icon-btn" title="关闭提示" onClick={() => setNotice(null)}><Icon name="close" size={13}/></button>}
+      <div className="spacer"/>
+      {target?.needPath && <button className="pick ellipsis" onClick={pickTarget} title={target.needPath}>指定 FL 当前工程的位置</button>}
+      {mixer && <span className="foot-note">.fst &nbsp; · &nbsp; 拖放会替换目标轨道的效果链</span>}
+    </footer>}
+    {drag && <div className="drag-preview" style={{ left: drag.x + 16, top: drag.y + 14, borderColor: drag.color }}>
+      <Icon name="send" size={15}/><span className="ellipsis">{drag.name}</span>
+    </div>}
+    {dropping && <div className="drop-layer"><Icon name="open" size={35}/>松开以打开工程</div>}
+  </div>;
 }

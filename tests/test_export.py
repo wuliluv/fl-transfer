@@ -1,3 +1,4 @@
+import json
 import os
 import struct
 import sys
@@ -154,6 +155,31 @@ class ExportTest(unittest.TestCase):
             twice = export.export_inserts(p, "/tmp/My Song.flp", Path(folder))
             self.assertTrue(twice[3])                       # the second press reuses what is there
             self.assertEqual([f.name for f in twice[1]], ["Master.fst", "Drums.fst"])
+
+    def test_upgrading_or_refreshing_presets_keeps_old_files_and_user_edits(self):
+        from test_mixer import block, project as with_mixer
+        p = with_mixer([block("Master"), block("Drums", [("EQUO", "")])])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "Song.flp"
+            where = folder / "Song"
+            where.mkdir()
+            original = where / "Drums.fst"
+            original.write_bytes(b"old preset")
+            (where / export.MANIFEST).write_text(json.dumps({
+                "project": str(path.resolve()), "mtime": None, "files": [original.name]}), encoding="utf-8")
+            _, files, failures, reused = export.export_inserts(p, path, folder)
+            self.assertFalse(reused)
+            self.assertFalse(failures)
+            self.assertEqual([f.name for f in files], ["Master.fst", "Drums (2).fst"])
+            files[1].write_bytes(b"edited by hand")
+            _, fresh, failures, reused = export.export_inserts(p, path, folder)
+            self.assertFalse(reused)
+            self.assertFalse(failures)
+            self.assertEqual([f.name for f in fresh], ["Master.fst", "Drums (3).fst"])
+            self.assertEqual(original.read_bytes(), b"old preset")
+            self.assertEqual(files[1].read_bytes(), b"edited by hand")
+            self.assertTrue(export.export_inserts(p, path, folder)[3])
 
     def test_equal_channel_names_and_repeated_pattern_sends_keep_their_own_files(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(export.tempfile, "gettempdir", return_value=folder):

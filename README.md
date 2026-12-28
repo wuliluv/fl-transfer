@@ -1,206 +1,99 @@
 # FL Transfer
 
-在 FL Studio 工程之间复制采样通道、插件通道和 Pattern。Windows 版已在 FL Studio 25.2.5 上实测。文件格式笔记见 [docs/FORMAT.md](docs/FORMAT.md)。
+从一个 FL Studio 工程里挑出 **混音台效果链、Pattern、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-这个改版基于 [LaDoSo/fl-transfer](https://github.com/LaDoSo/fl-transfer)，增加了网页版窗口、收藏和混音台预设导出。运行改版请使用本仓库源码，见[网页版说明](#液态玻璃窗口web)。
+[安装与启动](#安装与启动) · [混音台预设](#混音台预设) · [素材与收藏](#素材与收藏) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
 
-原作者提供 Windows 和 macOS 的独立安装包，包内自带 Python。[原作者的发布页](https://github.com/LaDoSo/fl-transfer/releases/latest)
+![混音台预设卡片，显示轨道名称、效果器链、槽位和通道数](docs/web-mixer.png)
 
-The original author's English edition is available on the [upstream en branch](https://github.com/LaDoSo/fl-transfer/tree/en).
+## 混音台预设
 
-工具只读来源工程，从不改写已有的 `.flp`。
+想复用旧工程里 Kick 轨的 EQ 和限幅器，可以直接把整条效果链拖到新工程的鼓轨上。
 
-## macOS
+1. 在 FL Studio 里打开**目标工程**，让混音台的目标轨道露在 FL Transfer 窗口旁边。
+2. 在 FL Transfer 里打开**来源工程**，点左侧「混音台」。输入轨道编号、名称、效果器名或槽位别名即可筛选。切到「全部轨道」可查看空轨。
+3. 按住预设卡片，拖到 FL 混音台的**目标轨道**上松手。拖动途中可按 `Esc` 取消。
 
-暂不支持。
+> [!WARNING]
+> 加载预设会替换目标轨道的效果链。第一次使用建议先拖到空轨。预设保留效果器顺序、空槽和轨道自身的参数。跨轨发送与声卡输入输出需要在目标工程里重新设置。
 
-## 窗口
+**只取一条**时，点卡片右下角的文件夹图标，资源管理器会选中这条轨道的 `.fst`。也可以直接从那里拖进 FL。
 
-![窗口](docs/window.jpg)
+**保存整套**时，点「导出全部 .fst」，每条轨道各存一份，默认位置为软件目录下的 `混音台预设/<工程名>/`。软件目录不可写时，改存到用户目录下的 `FLTransfer\混音台预设`。重复导出会复用未改动的预设，并保留手动编辑过的文件。
 
-双击 `FL Transfer.bat`（或运行 `python -m fltransfer gui`），在“来源工程”里选一个保存过的 `.flp`（下拉列表是 FL 最近打开的工程，也可以把 `.flp` 拖进窗口）。来源工程不需要在 FL 里开着。
+## 素材与收藏
 
-工程里的内容按 FL 播放列表里片段的样子画出来：
+![带音符的 Pattern 和音符缩略图，已多选 Drums 和 Kick](docs/web-patterns.png)
 
-- 卡片本身是玻璃：背景是一张带色斑的底图，卡片从底图里切出来，边缘按斜面折射（`src/fltransfer/glass.py`，移植自 [pyglass](https://github.com/neomosh8/pyglass) 的 `refract.py`，MIT），所以卡片里看到的是被折弯、带色散边的背景，不是一块纯色。需要 numpy；没装 numpy 会退回平面卡片，功能不受影响。
+把工程拖进窗口，或按 `Ctrl + O` 打开。ZIP 包中应恰好有一份 `.flp`。工程库会记住在这里打开过的工程和有收藏的工程。
 
-- **Pattern**：标题栏加音符缩略图，颜色取工程里 Pattern 的颜色。
-- **采样**：标题栏加波形，颜色取通道颜色，右上角是时长。波形只支持 WAV；mp3、m4a、ogg、flac 会显示成一条线并注明没有预览，照样可以传。
-- **乐器通道**：插件通道和空采样器，只有标题和插件名。
-- **自动化通道**：标题是 FL 里那条曲线的名字（例如“Soul Lead - Filter frequency”）。曲线存在通道块里，复制通道就一起过去了，2026-12-05 在 FL 26.1 上验证过；粘到目标工程里 FL 会自己加 ` #2` 之类的后缀区分重名。
-- Layer 通道随使用它的 Pattern 一起传。没有音符的 Pattern 显示为灰色。
+| 想做什么 | 操作 |
+| --- | --- |
+| 找到一段旋律 | 进入「带音符」，按 `Ctrl + F` 搜索，用卡片上的音符缩略图核对 |
+| 复用多个 Pattern | 按住 `Ctrl` 或 `Shift` 逐个点选，再点「发送到 FL」。同一批 Pattern 只加载一次共用的音源 |
+| 复制单个采样或乐器 | 将通道卡片拖进 FL 窗口。目标电脑需要能找到相应采样或插件 |
+| 合并并保留原文件 | 选择素材，点「合并到工程」，选一份目标 `.flp`。合并结果另存为新文件 |
+| 回到常用素材 | 点卡片上的星标。以后从「我的收藏」打开，会跳回来源工程里的对应卡片 |
 
-窗口默认打开「工程列表」：按修改时间列出最近保存的 `.flp`，点一张卡片就打开它，再往下的卡片就是它的 Pattern、采样和通道。每张卡片右上角的 ☆ 能把这一条存进收藏——收藏记的是「工程路径 + 那一条」，以后在「工程列表」顶部的「收藏」里点一下，就直接打开那个工程并跳到那张卡片。双击卡片也能直接发送。顶栏那个按钮是来回切的：在 Pattern 界面点它就回工程列表，在工程列表里点它就回到刚打开那张工程的 Pattern，两边都带左右推进的过场。
+在素材列表中，`Ctrl + A` 选中当前筛选结果里可用的素材，`Esc` 清除搜索或选择。右上角的圆形按钮可切换**潮汐、暮紫、烟晶**三种配色，下次启动会沿用上次选择。
 
-背景是一张缓存的渐变图，卡片是圆角的，边缘有一条亮线。这里没有调用系统模糊：Windows 上要让 Tk 透出桌面，得牺牲点击（透明色键会让那块区域的点击穿透到 FL 窗口），所以玻璃是按画面画出来的，不额外依赖任何库。
+> [!IMPORTANT]
+> 发送 Pattern 前，工具会让 FL 保存当前目标工程，再读取通道数，确保音符落在对应的音源上。新工程请先在 FL 中保存一次。拖放混音台预设不会触发这一步。
 
-工程是从别的电脑拷来的、采样路径已经失效时，工具会在工程所在文件夹（含子文件夹）里按文件名找采样。找到了就能显示波形，发送出去的通道也会指向找到的文件。
+## 安装与启动
 
-点一下选中，Ctrl / Shift 点击多选，Ctrl+A 全选。来源工程在 FL 里改动后按 Ctrl+S，窗口会自动刷新。
+本版支持 **Windows**，暂不支持 macOS。液态玻璃窗口使用 WebView2。首次从源码运行需要 Python 3.10 或更高版本、Node.js 和 pnpm。本次构建使用 Node.js 24 和 pnpm 12。
 
-在“采样搜索”里输入采样文件名或通道名的一部分即可实时筛选，英文忽略大小写。右侧显示匹配数和采样总数。被筛掉的采样会取消选中，在搜索框里按 Esc 或点“清除”可恢复完整列表。
+在仓库根目录打开 PowerShell，依次运行以下命令。
 
-### 试听采样
-
-- **点波形**：从点的那个位置开始播放。正在播放时点别的位置，就跳到那里接着放。这一下同时也选中卡片，和以前一样。
-- **播放钮**（采样卡片标题栏左端的小三角）：从头播放，再点一下停止。点它不会选中卡片。
-- **空格**：选中一张采样卡片后按空格从头播放，再按停止。
-
-播放时波形上有一条竖线跟着走，播完自动停。按住 Ctrl / Shift 点击只是多选，不出声；按住拖出去也不出声。
-
-在波形上双击不再发送（否则连点两下试听会误发到 FL），算作两次点击。要双击发送，双击卡片的标题栏；Pattern 和乐器卡片的双击不变。
-
-- 声音从 Windows 的默认播放设备出来，用的是系统自带的接口，不需要装任何东西。
-- WAV（8/16/24/32 位整数、32/64 位浮点）由工具自己解码；其他格式（mp3 等）交给 Windows 自带的播放器，Windows 放不了的格式（常见的是 flac、ogg）会在状态栏说明。
-- 听到的是原始文件：通道里的音高、裁剪、反向、音量这些设置不起作用。多于两个声道的文件只放前两个声道。超过两分钟的文件，从点的位置起一次最多连续放两分钟。
-- Pattern 和乐器通道不能试听。
-- FL 的声卡驱动如果独占了声卡（某些 ASIO 驱动），FL 开着的时候可能没有声音。
-
-开发自检：`python tools/auditioncheck.py [工程.flp]`，送到声卡的是静音，不会出声。
-
-## 传到另一个工程
-
-FL Studio 可以安装在任意盘。发送和拖入 Pattern 时会优先定位打开目标工程的 FL，然后尝试已记住的位置、Windows 安装记录和默认安装目录。如果窗口提示选择 FL 程序，到安装文件夹选择你使用的 FL 启动程序。
-
-三种方式，选中卡片后使用：
-
-| 方式 | 做法 | 结果 |
-|---|---|---|
-| **发送到 FL** | 先在 FL 里打开目标工程，点“发送到 FL”或双击卡片 | 立刻出现在 FL 当前工程里，不用重开工程 |
-| **拖拽** | 把卡片拖进 FL 窗口 | 采样、乐器：和从资源管理器拖文件进 FL 一样。Pattern：在 FL 窗口上松开即发送，松在哪个位置都一样 |
-| **合并到工程文件…** | 选一个目标 `.flp` | 生成目标工程的一份新副本，原文件不动；在 FL 里打开这份新文件 |
-
-“发送到 FL”的效果（FL 25.2.5 实测）：
-
-| 发送的卡片 | 在目标工程里出现的东西 |
-|---|---|
-| 采样 | 一个新的通道，名字、采样和通道设置都带过来 |
-| 乐器通道 | 一个新的插件通道，带插件状态（目标电脑要装有这个插件） |
-| Pattern | 一个新的 Pattern（名字、颜色、音符），加上它用到的**每一个音源**（新通道，带插件状态或采样）。音符在这些新通道上，和原工程的对应关系不变 |
-
-一次选中多个 Pattern 再发送，它们共用的音源只加载一次。分几次发送，每次都会再加载一份音源。
-
-关闭「Pattern 仅导入 MIDI」时，Layer 和它的子通道随 Pattern 一起发送，保留各自的音符及关联。子通道同时有独立音符时，同一批只新增一次该通道。
-
-### Pattern 仅导入 MIDI
-
-在来源工程信息右侧打开「Pattern 仅导入 MIDI」，再发送、拖入或合并 Pattern。每个写了音符的原通道会对应一个同名空 Sampler，保留通道颜色以及音符的音高、位置、长度和力度等属性。同一批 Pattern 共用的原通道只创建一个 Sampler。
-
-空 Sampler 里只有音符，填入采样或换成自己的乐器后即可发声。多选 Pattern 时，本次只导入选中 Pattern 的音符和所需空 Sampler。
-
-### Pattern 发送前的保存
-
-发送或拖入 Pattern 时，FL Studio 只保留目标工程所在的窗口。来源工程可以从 FL Transfer 直接读取。工具先让 FL 保存目标工程，再从保存后的文件读取通道数，把音符放到正确的新通道上。
-
-- 第一次会弹出询问。“是”＝保存并发送，以后不再问；“否”＝只这一次；“取消”＝不保存也不发送。窗口下方的开关“发 Pattern 前自动保存 FL 工程”就是这个选择，随时可改；关着时每次都会问。
-- 不保存就不发送。早先的版本允许按“上次保存的通道数 + 工具自己发过的数量”来估算，只要在 FL 里删过或加过一个通道，音符就指向错误的通道，在 FL 里看到的就是“音源来了，没有 MIDI”。这条路已经从窗口里去掉了。
-- 目标工程要保存过，可以是 `.flp` 或 FL 导出的 ZIP 工程包。ZIP 内应有一份 `.flp`。新工程可在 FL 里按 Ctrl+S 命名保存。
-- FL 每次保存会照常在工程的 `Backup` 文件夹里留一份 `overwritten` 备份。FL 的备份文件夹最多留 100 个文件，满了会删最旧的；发得很频繁时，较早的备份会被挤掉。
-- 保存时如果 FL 弹出提示框，请到 FL 查看并处理提示。工具最多等 3 分钟，保存完成后继续发送。
-- 工具会在最近打开的工程里匹配 FL 当前工程的文件名。找不到文件或发现多份同名文件时，会请你按文件夹选择 FL 当前打开的那份。
-- 发送时，工具会尝试把目标 FL 窗口切到前台并按 Ctrl+S。等待保存时，状态栏显示所选工程的完整路径。若工具未检测到文件更新，请在 FL 点「文件 → 保存」，再回到工具点「已保存，继续导入」，选择刚保存的文件。
-- 保存后仍读不了目标工程时，可以在 FL 使用「文件 → 另存为」保存到新的 `.flp` 后重试。
-- 主窗口右下角和自动保存失败的提示框都能点「复制本次日志」。日志包含来源和目标路径、Ctrl+S 提交结果、文件修改时间以及发送结果，并保存在 `%TEMP%\FLTransfer\save.log`。
-
-发完 Pattern 后，状态栏显示「导入成功」，工具会请求 FL 选中新建的 Pattern。通过「复制本次日志」可以查看编号，必要时在 FL 手动选择。
-
-一个 Pattern 用到几个音源，就带过去几个音源，音符分别落在各自的音源上。一次选中多个 Pattern 时，共用的音源只加载一次，FL 切到其中第一个。
-
-只发采样或乐器（不带 Pattern）不需要保存。
-
-发送后想核对音源参数有没有变：让 FL 保存目标工程，然后 `python tools/samechannel.py 来源.flp 来源通道号 目标.flp 目标通道号`，它逐个事件比较两个通道，插件状态是压缩数据时解压后再比。
-
-不想受这些限制时用“合并到工程文件”，它直接改文件副本，不依赖通道计数。
-
-“采样拖出为音频文件”打开时，拖出采样卡片得到的是原始音频文件（和从资源管理器拖采样进 FL 一样）；关闭时是带全部通道设置的预设。这个开关只影响采样卡片的拖拽。
-
-只发采样或乐器时，开着多个窗口会由 FL 决定哪个窗口接收。
-
-### 窗口里的反馈
-
-- 按住卡片：整张卡片变亮，带白色边框。选中：橙色标题栏、橙色边框、右下角一个勾。
-- 拖 Pattern 卡片：一个小标签跟着鼠标，写着拖的是什么、带几个音源。鼠标到了 FL 窗口上标签变橙色，写“松开：加进这个 FL 工程”。
-- 发送时卡片显示「发送中…」。成功后变绿，状态栏显示「导入成功」。遇到问题时，状态栏会显示原因。
-
-## 打包给别人用
-
-```
-python packaging/build.py
+```powershell
+python -m pip install -e ".[web]"
+cd webui
+pnpm install --frozen-lockfile
+pnpm run build
+cd ..
+python -m fltransfer web
 ```
 
-生成两个文件，对方都不需要装 Python：
+之后双击 **`FL Transfer 网页版.bat`** 即可启动，也可以直接把工程拖到这个脚本上。Git 仓库不包含 `webui/dist`，更新前端后需重新构建。
 
-- `release/FL-Transfer-Setup-<版本>.exe`（约 9 MB）：安装程序。只装给当前用户，不需要管理员权限，默认装到 `%LOCALAPPDATA%\Programs\FL Transfer`；建开始菜单和桌面快捷方式，在 Windows 的“已安装的应用”里可以卸载。`/S` 静默安装，`/D=目录` 指定位置。
-- `release/FL-Transfer-<版本>-win64.zip`（约 12 MB）：免安装版，解压后双击 `FL Transfer.exe`。
+想用采样试听或「Pattern 仅导入 MIDI」时，双击 `FL Transfer.bat` 打开[传统窗口](docs/CLASSIC.md)。
 
-安装程序用 NSIS 制作：`build.py` 依次在 PATH、`_tools/nsis*/`、Program Files 里找 `makensis.exe`，找不到就只出压缩包。安装脚本写在 `build.py` 里。用户的设置存在 `%APPDATA%\FLTransfer\settings.json`。
+## 命令行
 
-两个包里都带 `使用说明.txt`（来自 `packaging/USER_GUIDE.txt`）和 `第三方许可.txt`。需要本机装有 PyInstaller；图标和安装程序左侧的图由 `packaging/make_icon.py` 生成（需要 Pillow）。刚拉下来的仓库里没有 `webui/dist`，`build.py` 会自己装上依赖并构建前端（需要 Node 和 pnpm 或 npm）；两者都没有时会停下来说清楚缺什么。
+```powershell
+# 查看来源工程的通道、采样和 Pattern
+python -m fltransfer inspect "A.flp"
 
-打包后的程序没有控制台，出错时记录在 `%TEMP%\FLTransfer\error.log`。`"FL Transfer.exe" --selftest 报告.json [工程.flp]` 会检查拖放库、FL 的位置和工程读取，把结果写进报告后退出。
+# 预览合并结果，不写文件
+python -m fltransfer copy --from "A.flp" --to "B.flp" --pattern "Verse" --dry-run
 
-程序没有数字签名，别人第一次运行时 Windows 可能提示“已保护你的电脑”。
+# 将 Pattern 和用到的通道复制到一份新的目标工程
+python -m fltransfer copy --from "A.flp" --to "B.flp" --pattern "Verse"
 
-## 命令行合并
-
-窗口里的“合并到工程文件…”对应的命令行写法：
-
-```bash
-export PYTHONPATH=src        # Windows cmd: set PYTHONPATH=src
-
-# 复制两个通道
-python -m fltransfer copy --from A.flp --to B.flp --channel "808 Kick" --channel "#3"
-
-# 复制一个 Pattern，连同它用到的通道
-python -m fltransfer copy --from A.flp --to B.flp --pattern "Verse"
-
-# 复制 Pattern，但让音符落在目标工程已有的通道上
-python -m fltransfer copy --from A.flp --to B.flp --pattern "#1" --map "Serum=808 Kick"
+# 将指定通道的音符映射到目标工程里已有的通道
+python -m fltransfer copy --from "A.flp" --to "B.flp" --pattern "#1" --map "Serum=808 Kick"
 ```
 
-- 默认写到 `B (transfer).flp`，已存在就写 `B (transfer 2).flp`；`--out` 可以指定文件名。已有文件永远不会被覆盖。
-- `--dry-run` 只显示会新增什么。`--keep-routing` 保留通道原来的混音台插槽号（默认改到主轨）。
-- 版本检查：目标工程要 FL 24 或更新，来源要 FL 20 或更新，来源不能比目标新。`--force` 跳过检查。
+默认输出为 `B (transfer).flp`，重名时自动编号。合并要求来源工程为 FL 20 或更新版本、目标工程为 FL 24 或更新版本，且来源版本不高于目标版本。`--keep-routing` 仅保留通道指向的混音台轨道编号。
 
-## 液态玻璃窗口（Web）
+**当前限制**　工程文件合并不包含混音台效果链，迁移效果链请用上面的预设拖放功能。暂不支持迁移播放列表编排和 Pattern 内的事件自动化。
 
-网页版使用 WebView2，需要安装 pywebview 并构建前端。准备好之后，双击“FL Transfer 网页版.bat”，也可以把 .flp 或 .zip 拖到该脚本上启动。
+## 开发与测试
 
-```bash
-python -m fltransfer web "某个工程.flp"   # 需要 pywebview 和构建好的 webui/dist
+```powershell
+python -m unittest discover -s tests
+cd webui
+pnpm run typecheck
+pnpm run build
 ```
 
-- 点击「打开工程…」选择 .flp 或 .zip。工程列表会保留在网页版里成功打开过的工程和有收藏的工程，重启后仍可直接打开。
-- ZIP 工程包必须包含一份 .flp。只有音频的压缩包会显示读取错误。
-- 页面在 `webui/`（React + TypeScript）。改完界面要重新构建：`cd webui && pnpm install && pnpm run build`，产物落在 `webui/dist`，`fltransfer web` 直接从那里读。
-- 玻璃来自 [huangj17/liquid-glass-react](https://github.com/huangj17/liquid-glass-react)（MIT）的做法：逐像素算圆角矩形的距离场，把位移量写进位图，交给 SVG 的 `feDisplacementMap` 去弯背景，`backdrop-filter` 再叠一层毛玻璃。WebView2 不支持 `backdrop-filter: url(...)` 那种写法（只有 Safari 支持），所以窗口里改用毛玻璃 + 一层自己画的边缘图：亮边、内侧暗唇、右上偏暖左下偏冷的色散。Safari 一类的实现会走真正的折射分支。
-- 规则和上面的窗口一致：发送 Pattern 前先让 FL 保存工程，再从保存后的文件读通道数。目标工程没保存过时会停下来，不会把音符写到不存在的通道上。
-- 搜索框下面一排分类：全部 / 带音符的 / 不带音符的 / 自动化 / 混音台，切换时整页左右推进。「混音台」列出每个 insert 的名字、挂着的效果器链和路由进来的通道数；卡片可以像 Pattern 一样拖进 FL 或双击发送，走的是 FL 自己的混音台预设（.fst，format 64）：链、槽位和那条 insert 的设置记录（音量/声像/发送/路由）一起带过去。FL 没有「放进第几条 insert」这种命令行入口，所以发送前要先在混音台里选中目标 insert。要把它并进某个工程文件，用 `fl` 命令的合并功能（`Transfer.add_insert`：追加一个 insert 块，同时给 225 的打包块补一条 384 字节记录、把 103 的 insert 数加一）。
-- 拖动顶部的应用名称或工程路径可移动窗口。右上角支持最小化和关闭。
-- 卡片可以直接拖到 FL 窗口上发送：按住卡片拖出去，松手时如果指针在 FL Studio 窗口里就算发送，松在别处什么也不做。浏览器拖不出真正的文件，所以窗口在按住时跟随指针，自己判断松手的位置。
-- 原来的 tkinter 窗口仍然在：`python -m fltransfer gui`，装了 numpy 时也是玻璃卡片。
+[FL 文件格式笔记](docs/FORMAT.md) · [传统窗口使用与 Windows 打包](docs/CLASSIC.md) · [液态玻璃组件改动说明](webui/src/liquid/README.md)
 
-## 其他命令
+## 来源与许可
 
-```bash
-python -m fltransfer send --from A.flp --channel "808 Kick" --pattern "#1"   # 命令行版的“发送到 FL”
-python -m fltransfer inspect "某个工程.flp"      # 列出通道、采样路径、Pattern
-python -m fltransfer check "某个文件夹"          # 批量回读校验，只输出统计
-python tests/test_transfer.py                   # 单元测试，tests/ 下共 6 个文件
-```
+本项目基于 [LaDoSo/fl-transfer](https://github.com/LaDoSo/fl-transfer)，按 [MIT 许可证](LICENSE) 分发。新版窗口集成了 [kucukkanat/liquid-glass](https://github.com/kucukkanat/liquid-glass) 的 React 组件与折射滤镜，见 [组件许可](webui/public/liquid-glass.LICENSE.txt) 和 [其他第三方许可](packaging/THIRD_PARTY.txt)。
 
-## Windows 源码运行环境
+[原作者发布页](https://github.com/LaDoSo/fl-transfer/releases/latest) 和[英文分支](https://github.com/LaDoSo/fl-transfer/tree/en) 提供上游版本。使用本页展示的界面和混音台拖放功能，请按本仓库的[安装说明](#安装与启动)运行。
 
-- Windows，Python 3.10 以上（带 tkinter）。
-- 拖拽功能用到 `tkinterdnd2`，已装在本目录的 `vendor/` 里。换电脑时重装：`python -m pip install --target vendor tkinterdnd2`。没有它窗口照样能用，只是不能拖出。
-- “发送到 FL”从注册表找 FL 的安装位置，不需要额外配置。
-
-## 不支持的内容
-
-混音台效果器(替代方案)和路由(暂未测试)、播放列表编排(没写)。
-
-## 许可证
-
-[MIT](LICENSE)。随程序分发的第三方组件见 [packaging/THIRD_PARTY.txt](packaging/THIRD_PARTY.txt)。
-
-FL Studio 是 Image-Line 的产品和商标。本工具不是 Image-Line 的产品，与其无关。
+FL Studio 是 Image-Line 的产品和商标。本项目与 Image-Line 无隶属关系。

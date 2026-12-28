@@ -36,6 +36,25 @@ class ApiProjectsTest(unittest.TestCase):
         self.api = webui.Api()
         self.api._window = Mock()
 
+    def test_desktop_theme_survives_restart_without_changing_history(self):
+        self.assertEqual(self.api.appearance(), 0)
+        self.assertTrue(self.api.open(str(self.flp))["ok"])
+        self.assertEqual(self.api.appearance(2), 2)
+        fresh = webui.Api()
+        self.assertEqual(fresh.appearance(), 2)
+        self.assertEqual(fresh.appearance(99), 2)
+        self.assertEqual([p["name"] for p in fresh.projects()], ["First.flp"])
+
+    def test_native_incoming_drop_only_passes_a_single_project_path(self):
+        window = self.api._window
+        webui._enable_file_drop(window)
+        dropped = window.dom.document.on.call_args.args[1]
+        for paths in ([], ["C:/Preset.fst"], ["A.flp", "B.zip"]):
+            dropped({"dataTransfer": {"files": [{"pywebviewFullPath": path} for path in paths]}})
+        window.run_js.assert_not_called()
+        dropped({"dataTransfer": {"files": [{"pywebviewFullPath": "C:/test project.ZIP"}]}})
+        self.assertIn("C:/test project.ZIP", window.run_js.call_args.args[0])
+
     def test_opened_and_favorite_projects_remain_after_restarting(self):
         zipped = self.root / "Second.zip"
         with ZipFile(zipped, "w") as archive:
@@ -93,8 +112,8 @@ class ApiRevealTest(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["name"], "Drums.fst")
             self.assertEqual(len(calls), 1)
-            self.assertEqual(calls[0][0], "explorer")
-            self.assertEqual(calls[0][1], "/select,")
+            expected = ["open", "-R"] if sys.platform == "darwin" else ["explorer", "/select,"]
+            self.assertEqual(calls[0][:2], expected)
             self.assertTrue(calls[0][2].endswith("Drums.fst"))
             self.assertTrue(Path(calls[0][2]).exists())
 

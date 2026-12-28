@@ -28,7 +28,11 @@ export interface ClipView {
 export interface InsertSlot {
   index: number;
   label: string;
-}export interface InsertView {
+  plugin?: string;
+}
+
+export interface InsertView {
+  color?: [number, number, number] | null;
   number: number;
   name: string;
   label: string;
@@ -67,6 +71,7 @@ export interface WaveView {
 
 export interface SendResult {
   ok: boolean;
+  cancelled?: boolean;
   error?: string;
   /** Set when FL holds a project we cannot find on disk: its file name, for the picker. */
   needPath?: string;

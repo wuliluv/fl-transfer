@@ -1,0 +1,80 @@
+/* ============================================================================
+   @liquid/glass — surface + component styles
+   The refraction comes from the SVG displacement filter (backdrop-filter:url()).
+   Everything here layers the tint, bevel, specular highlight and shadows that
+   make it read as physical glass.
+   ========================================================================== */
+
+.glass {
+  --glass-radius: 28px;
+  --glass-tint: 0.1;
+
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--glass-radius);
+  /* Frost + punch-up of whatever is refracted behind the panel. The url()
+     filter (refraction) is applied inline; this adds the glassy base and is
+     the graceful fallback where url() backdrop-filters aren't supported. */
+  -webkit-backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
+  backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    /* top-inner specular lip */
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 2px 8px rgba(255, 255, 255, 0.18),
+    /* bottom-inner contact shadow */
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+    inset 0 -10px 22px rgba(0, 0, 0, 0.08),
+    /* outer lift */
+    0 10px 30px rgba(0, 0, 0, 0.22),
+    0 2px 6px rgba(0, 0, 0, 0.14);
+  color: #fff;
+  transition:
+    box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Soft white body tint — kept low so refracted content stays legible. */
+.glass-tint {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, var(--glass-tint));
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* A diagonal sheen sweeping the top-left, like light catching the curve. */
+.glass-specular {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.45) 0%,
+    rgba(255, 255, 255, 0.08) 18%,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  mix-blend-mode: screen;
+  opacity: 0.8;
+}
+
+.glass-content {
+  position: relative;
+  z-index: 2;
+  display: contents;
+}
+
+/* Where url() backdrop-filters aren't supported, lean harder on plain frost. */
+@supports not ((backdrop-filter: url(#x)) or (-webkit-backdrop-filter: url(#x))) {
+  .glass {
+    -webkit-backdrop-filter: blur(16px) saturate(1.8);
+    backdrop-filter: blur(16px) saturate(1.8);
+  }
+}
+
+
+.glass-defs { position: absolute; width: 0; height: 0; pointer-events: none; }

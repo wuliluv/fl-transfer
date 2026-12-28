@@ -1,4 +1,4 @@
-import type { ExportResult,  FavoriteView, OpenedProject, ProjectView, SendResult, WaveView } from "./types";
+import type { ExportResult, FavoriteView, OpenedProject, ProjectView, SendResult, WaveView } from "./types";
 
 /** Keeps a burst of calls (one waveform per sample) from waking every thread at once. */
 const slots: { active: number; waiting: (() => void)[] } = { active: 0, waiting: [] };
@@ -22,22 +22,24 @@ export function withLimit<T>(work: () => Promise<T>, max = 4): Promise<T> {
 
 export interface Bridge {
   projects(): Promise<ProjectView[]>;
+  appearance?(theme?: number): Promise<number>;
   favorites(): Promise<FavoriteView[]>;
   current(): Promise<OpenedProject>;
   open(path: string): Promise<OpenedProject>;
   wave(sample: string): Promise<WaveView | null>;
   star(key: string): Promise<boolean>;
-  target(): Promise<{ running: boolean; target: null | { name: string; channels: number; nextChannel: number; nextPattern: number; pid: number } }>;
+  target(): Promise<{ running: boolean; needPath?: string; error?: string; target: null | { name: string; channels: number; nextChannel: number; nextPattern: number; pid: number } }>;
   send(keys: string[], midiOnly?: boolean, saveFirst?: boolean): Promise<SendResult>;
   merge(keys: string[], midiOnly?: boolean): Promise<SendResult>;
   drag_begin(key: string): Promise<SendResult>;
+  drag_insert(number: number, sourcePath: string): Promise<SendResult>;
   export_inserts(): Promise<ExportResult>;
   reveal(path: string): Promise<{ ok: boolean; error?: string }>;
   reveal_insert(number: number): Promise<{ ok: boolean; name?: string; path?: string; error?: string }>;
   pick_project(): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
   open_file(): Promise<OpenedProject | { ok: false; error?: string }>;
   drag_cancel(): Promise<void>;
-  drag_result(): Promise<SendResult | Record<string, never>>;
+  drag_result(): Promise<SendResult | { ok?: undefined }>;
   window_minimize(): Promise<void>;
   window_toggle_maximize(): Promise<string>;
   window_close(): Promise<void>;
@@ -101,6 +103,7 @@ const fakeBridge: Bridge = {
   async send(keys) { return { ok: true, files: keys.map((k) => `${k}.fst`) }; },
   async merge() { return { ok: true, path: "C:/fake/out.flp", channels: 3, patterns: 2, missing: [] }; },
   async drag_begin(key) { return { ok: true, files: [`${key}.fst`] }; },
+  async drag_insert() { return { ok: false, error: "请在 Windows 桌面窗口中拖出预设。" }; },
   async export_inserts() { return { ok: true, folder: "/tmp/mixer", count: 3, failures: [] }; },
   async reveal() { return { ok: true }; },
   async reveal_insert(number: number) { return { ok: true, name: `insert-${number}.fst` }; },
@@ -116,22 +119,28 @@ const fakeBridge: Bridge = {
 /**
  * pywebview fills `window.pywebview.api` asynchronously and announces it with a
  * `pywebviewready` event; the object can exist before its methods do. In a plain browser
- * (`pnpm dev`) none of that happens, so fall back to sample data after a moment.
+ * only use sample data when running the Vite dev server.
  */
 export function bridge(): Promise<Bridge> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const started = Date.now();
     let settled = false;
     const finish = (api: Bridge) => {
       if (settled) return;
       settled = true;
+      window.removeEventListener("pywebviewready", check);
       resolve(api);
     };
     const check = () => {
       if (settled) return;
       const api = window.pywebview?.api;
       if (api && typeof (api as Bridge).projects === "function") finish(api);
-      else if (!("pywebview" in window) && Date.now() - started > 800) finish(fakeBridge);
+      else if (import.meta.env.DEV && !("pywebview" in window) && Date.now() - started > 800) finish(fakeBridge);
+      else if (Date.now() - started > 12000) {
+        settled = true;
+        window.removeEventListener("pywebviewready", check);
+        reject(new Error("没有连接到桌面窗口。请用 FL Transfer 网页版.bat 重新打开。"));
+      }
       else setTimeout(check, 40);
     };
     window.addEventListener("pywebviewready", check);

@@ -10,7 +10,7 @@ export default function WaveStrip({ api, sample, ink }: { api: Bridge; sample: s
   useEffect(() => {
     let alive = true;
     setColumns(null);
-    withLimit(() => api.wave(sample)).then((wave) => {
+    withLimit(() => alive ? api.wave(sample) : Promise.resolve(null)).catch(() => null).then((wave) => {
       if (alive) setColumns(wave ? wave.columns : []);
     });
     return () => {
