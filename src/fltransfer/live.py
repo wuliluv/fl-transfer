@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
-from . import __version__, flp, macos
+from . import __version__, diagnostics, flp, macos, storage
 from .export import fl_registry_paths
 from .flp import FLPError, Project
 
@@ -322,8 +322,10 @@ def _memo() -> dict:
 
 def _memo_save(data: dict) -> None:
     try:
-        _memo_path().parent.mkdir(parents=True, exist_ok=True)
-        _memo_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        path = _memo_path()
+        body = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+        if not path.exists() or path.read_bytes() != body:
+            storage.atomic_write(path, body)
     except OSError:
         pass
 
@@ -587,6 +589,8 @@ def record_send_log(text: str, *, new: bool = False) -> None:
     global last_save_log
     text = text.strip()
     last_save_log = text if new or not last_save_log else f"{last_save_log}\n{text}"
+    diagnostics.write("保存" if "保存" in text else "发送", text,
+                      "warn" if any(word in text for word in ("失败", "超时", "未确认")) else "info")
     _write_save_log(("\n" if new else "") + text)
 
 
@@ -608,6 +612,8 @@ def _write_save_log(text: str) -> None:
     path = _memo_path().with_name("save.log")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file() and path.stat().st_size > 512 * 1024:
+            path.replace(path.with_suffix(".previous.log"))
         with path.open("a", encoding="utf-8", errors="backslashreplace") as log:
             log.write(text + "\n")
     except OSError:
@@ -894,6 +900,50 @@ def mark_unsure(pid: int | None = None) -> None:
     _memo_save(data)
 
 
+def _windows_project_candidates(name: str):
+    """Probe the save locations FL uses before its recent-project menu is updated.
+
+    Do not walk a project library on each target poll. A backup is only a hint about
+    the parent directory and is never itself used for channel numbering.
+    """
+    if sys.platform != "win32" or os.path.basename(name) != name or not name.lower().endswith((".flp", ".zip")):
+        return
+    import winreg
+
+    roots = {Path(path) / "FL Studio" / "Projects" for _, path in fl_registry_paths("Shared data")}
+    roots.add(Path.home() / "Documents" / "Image-Line" / "FL Studio" / "Projects")
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as shell:
+            docs = os.path.expandvars(winreg.QueryValueEx(shell, "Personal")[0])
+            if os.path.isabs(docs):
+                roots.add(Path(docs) / "Image-Line" / "FL Studio" / "Projects")
+    except (OSError, TypeError):
+        pass
+    folders = {folder for root in roots for folder in (root, root / Path(name).stem)}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Image-Line") as root:
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                version = winreg.EnumKey(root, i)
+                if not version.startswith("FL Studio "):
+                    continue
+                try:
+                    with winreg.OpenKey(root, version + r"\General") as general:
+                        saved = winreg.QueryValueEx(general, "LastSavedBackup")[0]
+                    if not isinstance(saved, str):
+                        continue
+                    backup = Path(os.path.expandvars(saved)).parent
+                    if backup.is_absolute() and backup.name.casefold() == "backup":
+                        folders.add(backup.parent)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    for folder in folders:
+        if folder.name.casefold() != "backup":
+            yield str(folder / name)
+
+
 def _locate_target(path, known, window: tuple[int, int, str] | None) -> TargetFile:
     if sys.platform == "darwin" and window:
         document = macos.document_path(window[1])
@@ -924,12 +974,14 @@ def _locate_target(path, known, window: tuple[int, int, str] | None) -> TargetFi
         from .model import recent_projects
         remembered = _memo().get("paths", {}).get(name.lower())
         matches = {}
-        for cand in ([remembered] if remembered else []) + [str(k) for k in known] + recent_projects(60):
+        candidates = ([remembered] if remembered else []) + [str(k) for k in known] + recent_projects(60)
+        candidates.extend(_windows_project_candidates(name))
+        for cand in candidates:
             if os.path.basename(cand).lower() == name.lower() and os.path.isfile(cand):
                 full_path = os.path.abspath(cand)
-                matches.setdefault(os.path.normcase(full_path), full_path)
+                matches.setdefault(os.path.normcase(os.path.realpath(full_path)), full_path)
         if not matches:
-            raise TargetUnknown(f"FL 里开着的是 {name}，但不知道这个文件放在哪里。", name)
+            raise TargetUnknown(f"未找到 {name}。请点「指定 FL 当前工程的位置」，选择刚保存的文件。", name)
         if len(matches) > 1:
             raise TargetUnknown(f"找到了多份同名的 {name}。请选择 FL 里当前打开的那份。", name)
         path = next(iter(matches.values()))
@@ -944,7 +996,7 @@ def locate_target(path=None, known=(), *, pid: int | None = None, hwnd: int | No
 
 
 def check_send_target(target: Target, *, verify_file: bool = False) -> None:
-    window = pattern_window(target.pid, target.hwnd, target.name)
+    window = pattern_window(target.pid, target.hwnd, target.name, path=target.path)
     hwnd = window[0]
     if sys.platform == "darwin":
         _locate_target(target.path, (), window)
@@ -958,7 +1010,7 @@ def check_send_target(target: Target, *, verify_file: bool = False) -> None:
         project, stamp = _read_target_project(target.path)
         if stamp != target.stamp or _routing(project) != (target.channels, target.last_pattern, target.ppq):
             raise LiveError(changed)
-        window = pattern_window(target.pid, target.hwnd, target.name)
+        window = pattern_window(target.pid, target.hwnd, target.name, path=target.path)
         hwnd = window[0]
         if sys.platform == "darwin":
             _locate_target(target.path, (), window)

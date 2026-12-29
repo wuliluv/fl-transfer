@@ -20,7 +20,27 @@ export function withLimit<T>(work: () => Promise<T>, max = 4): Promise<T> {
   });
 }
 
+export interface LogEntry {
+  time: string;
+  category: string;
+  level: "info" | "warn" | "error";
+  text: string;
+  session: string;
+  action: string;
+}
+export interface LogSnapshot {
+  rows: LogEntry[];
+  version: string;
+  folder: string;
+  session: string;
+  volatile: boolean;
+}
+
 export interface Bridge {
+  logs(): Promise<LogSnapshot>;
+  export_logs(text: string): Promise<SendResult>;
+  open_log_folder(): Promise<{ ok: boolean; error?: string }>;
+  log_ui_error(message: string): Promise<void>;
   projects(): Promise<ProjectView[]>;
   appearance?(theme?: number): Promise<number>;
   favorites(): Promise<FavoriteView[]>;
@@ -37,15 +57,15 @@ export interface Bridge {
   target(): Promise<{ patternPath?: string; linked?: boolean; needsSave?: boolean; running: boolean; needPath?: string; error?: string; target: null | { name: string; channels: number; nextChannel: number; nextPattern: number; pid: number } }>;
   send(keys: string[], midiOnly?: boolean, saveFirst?: boolean): Promise<SendResult>;
   merge(keys: string[], midiOnly?: boolean): Promise<SendResult>;
-  drag_begin(key: string): Promise<SendResult>;
+  drag_begin(key: string, sourcePath: string, token: string): Promise<SendResult>;
+  drag_automation(key: string, sourcePath: string): Promise<SendResult>;
   drag_insert(number: number, sourcePath: string): Promise<SendResult>;
   export_inserts(): Promise<ExportResult>;
   reveal(path: string): Promise<{ ok: boolean; error?: string }>;
   reveal_insert(number: number): Promise<{ ok: boolean; name?: string; path?: string; error?: string }>;
   pick_project(): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
   open_file(): Promise<OpenedProject | { ok: false; error?: string }>;
-  drag_cancel(): Promise<void>;
-  drag_result(): Promise<SendResult | { ok?: undefined }>;
+  drag_cancel(token: string): Promise<void>;
   window_minimize(): Promise<void>;
   window_toggle_maximize(): Promise<string>;
   window_close(): Promise<void>;
@@ -122,7 +142,11 @@ const fakeBridge: Bridge = {
   async pick_project() { return { ok: false }; },
   async open_file() { return { ok: false, error: "示例数据不能打开文件" }; },
   async drag_cancel() { return undefined; },
-  async drag_result() { return {}; },
+  async drag_automation() { return { ok: false, cancelled: true }; },
+  async logs() { return { version: "dev", rows: [], session: "", folder: "", volatile: false }; },
+  async open_log_folder() { return { ok: false, error: "请在桌面窗口中打开日志。" }; },
+  async log_ui_error() {},
+  async export_logs() { return { ok: false, cancelled: true }; },
   async window_minimize() {},
   async window_toggle_maximize() { return "maximized"; },
   async window_close() {},

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "./api";
+import LogViewer from "./LogViewer";
 import type { Bridge } from "./api";
 import { ClipCard, FavoriteRow, InsertCard, RouteCard } from "./Cards";
 import type { Preview } from "./Cards";
@@ -50,6 +51,7 @@ export default function App() {
   const [stars, setStars] = useState<FavoriteView[]>([]);
   const [target, setTarget] = useState<Target | null>(null);
   const [page, setPage] = useState<Page>("projects");
+  const [showLogs, setShowLogs] = useState(false);
   const [compact, setCompact] = useState(false);
   const [filter, setFilter] = useState("");
   const [fxOnly, setFxOnly] = useState(true);
@@ -232,6 +234,7 @@ export default function App() {
     setResultFolder("");
     if (result.cancelled) {
       if (mixer && !showRoutes) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
+      else if (!mac && result.native) say("未放入自动化。请拖到 FL 的通道机架，或选中后点「发送到 FL」。");
       else setNotice(null);
       return;
     }
@@ -302,6 +305,10 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const ctrl = e.ctrlKey || e.metaKey;
+      if (!mac && ctrl && e.key.toLowerCase() === "l" && api) {
+        e.preventDefault(); setShowLogs(v => !v); return;
+      }
+      if (showLogs) return;
       if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); if (!blocked) open(); }
       if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.select(); }
       if (e.key === "Escape") {
@@ -314,7 +321,7 @@ export default function App() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [blocked, filter, items, library, mixer, open]);
+  }, [api, showLogs, blocked, filter, items, library, mixer, open]);
 
   const navItem = ([id, title, icon]: typeof nav[number]) =>
     <button key={id} className="nav-item" aria-current={id === page ? "page" : undefined}
@@ -327,6 +334,7 @@ export default function App() {
         target?.needsSave ? "请在 FL 按 ⌘S 保存目标工程，再拖入带音源的 Pattern" :
         target?.patternPath ? "拖动 Pattern 会带上音源 · 按住 ⌥ 只拖音符或原始采样" :
         "拖动 Pattern 可导入音符 · 要带上音源，请先在 FL 保存并点「关联目标」" :
+        page === "automation" ? "拖到 FL 的通道机架即可导入自动化曲线，也可以选中后发送" :
         `按住卡片拖到 FL，按 ${modifier} 或 Shift 点击可多选`;
   const location = nav.find(n => n[0] === page)![1];
 
@@ -359,6 +367,9 @@ export default function App() {
       <div className={"title-space" + dragRegion}>
         {opened && <span className="title-project ellipsis" title={opened.path}>{opened.name}</span>}
       </div>
+      {!mac && api && <button className="log-toggle" title="操作日志 (Ctrl+L)" onClick={() => setShowLogs(true)}>
+        <Icon name="journal" size={16}/>日志
+      </button>}
       <button className="appearance icon-btn" aria-label="切换玻璃配色"
         title={"当前配色 · " + ["潮汐", "暮紫", "烟晶"][theme] + "，点击切换"} onClick={() => {
           const next = (theme + 1) % 3;
@@ -375,7 +386,9 @@ export default function App() {
           title="取消手动关联"><Icon name="close" size={13}/></button>}
       </div>}
       <span className={"connection" + (target?.running ? " online" : "")} title={target?.target?.name || target?.error}>
-        <i/>{!target ? "正在检测 FL" : target.running ? "FL Studio 已打开" : "FL Studio 未打开"}
+        <i/><span className="ellipsis">{!target ? "正在检测 FL" : !target.running ? "FL Studio 未打开" :
+          !mac && target.target ? "已连接 · " + target.target.name :
+          !mac && target.needPath ? "待定位 · " + target.needPath : "FL Studio 已打开"}</span>
       </span>
       {!mac && <WindowButtons api={api}/>}
     </header>
@@ -486,11 +499,13 @@ export default function App() {
         <span className="ellipsis">{busy || notice?.text || hint}</span>
       </span>
       {resultFolder && notice && !busy && <button className="link" onClick={() => api?.reveal(resultFolder)}>打开文件夹</button>}
+      {!mac && api && !busy && notice?.kind === "warn" && <button className="link" onClick={() => setShowLogs(true)}>查看日志</button>}
       {notice && !busy && <button className="icon-btn" title="关闭提示" onClick={() => setNotice(null)}><Icon name="close" size={13}/></button>}
       <div className="spacer"/>
       {!mac && target?.needPath && <button className="pick ellipsis" onClick={pickTarget} title={target.needPath}>指定 FL 当前工程的位置</button>}
       {mixer && !showRoutes && <span className="foot-note">.fst &nbsp; · &nbsp; 拖放会替换目标轨道的效果链</span>}
     </footer>}
+    {!mac && api && showLogs && <LogViewer api={api} close={() => setShowLogs(false)}/>}
     <div className="drag-preview" ref={preview} hidden>
       <Icon name="send" size={15}/><span className="ellipsis"/>
     </div>

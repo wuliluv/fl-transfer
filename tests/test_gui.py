@@ -161,6 +161,8 @@ class GuiInstallTests(unittest.TestCase):
         contexts = ExitStack()
         self.addCleanup(contexts.close)
         folder = contexts.enter_context(tempfile.TemporaryDirectory())
+        # Do not open a real file picker if the user's library contains the same test name.
+        contexts.enter_context(patch.object(live, "_windows_project_candidates", return_value=()))
         contexts.enter_context(patch.object(live, "_memo_path", return_value=Path(folder) / "targets.json"))
         contexts.enter_context(patch.object(live, "last_save_log", ""))
 

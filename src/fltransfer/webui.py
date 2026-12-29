@@ -19,10 +19,9 @@ import tempfile
 import threading
 import time
 import zipfile
-from ctypes import wintypes
 from pathlib import Path
 
-from . import export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, peaks, presets, routing
+from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, peaks, presets, routing
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -31,85 +30,64 @@ from .transfer import TransferError, write_new
 HERE = Path(__file__).resolve().parent
 
 DRAG_THRESHOLD = 8          # how far the pointer has to travel before a press counts as a drag
-GA_ROOT = 2
 OPENED_PROJECTS_SETTING = "web_opened_projects"
 
 
-def _follow_pointer(stop: threading.Event) -> tuple[tuple[int, int] | None, bool]:
-    """Follow the held mouse button until it is released.
+def _follow_pointer(stop: threading.Event) -> tuple[tuple[int, int] | None, int | None]:
+    """WebView2 calls this only once the drag threshold has already been crossed.
 
-    Returns ``(None, False)`` when it was a plain click (no travel), otherwise the point it
-    was released at and whether that point sits on an FL Studio window.
-
-    The button state is read asynchronously and an injected press can be missed for the first
-    few milliseconds, so a pointer that has travelled and then stopped moving counts as let go.
+    A quick drop can finish before the first Python call. Inspect the release immediately,
+    even when no sample caught the button down. Only the owning FL process can receive it.
     """
     if sys.platform == "darwin":
         from . import macos
         return macos.follow_pointer(stop, DRAG_THRESHOLD)
     if sys.platform != "win32":
-        return None, False
-    import ctypes
+        return None, None
     from ctypes import wintypes
 
-    user32 = ctypes.windll.user32
-    point = wintypes.POINT()
-    user32.GetCursorPos(ctypes.byref(point))
-    start = (point.x, point.y)
-    last, moving = start, time.monotonic()
-    travelled = held = False
-    while not stop.is_set():
-        time.sleep(0.03)
-        user32.GetCursorPos(ctypes.byref(point))
-        spot = (point.x, point.y)
-        now = time.monotonic()
-        if abs(spot[0] - last[0]) + abs(spot[1] - last[1]) > 3:
-            last, moving = spot, now
-            if abs(spot[0] - start[0]) + abs(spot[1] - start[1]) > DRAG_THRESHOLD:
-                travelled = True
-        if user32.GetAsyncKeyState(0x01) & 0x8000:
-            held = True
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    u.GetAsyncKeyState.restype = wintypes.SHORT
+    u.WindowFromPoint.argtypes = [wintypes.POINT]
+    u.WindowFromPoint.restype = wintypes.HWND
+    u.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u.GetAncestor.restype = wintypes.HWND
+    u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, wintypes.LPDWORD]
+    return _windows_release(u, stop)
+
+
+def _windows_release(user32, stop):
+    from ctypes import wintypes
+
+    until = time.monotonic() + 120
+    while not stop.is_set() and time.monotonic() < until:
+        if user32.GetAsyncKeyState(0x1B) & 0x8000:
+            return None, None
+        if user32.GetAsyncKeyState(1) & 0x8000:
+            stop.wait(.012)
             continue
-        if not (held or (travelled and now - moving > 0.25)):   # still waiting for the press
-            continue
-        if not travelled:
-            return None, False
-        over = _over_fl(user32, point)
-        if not over and _over_self(user32, point):
-            return None, False               # let go inside the window: a cancel, not an error
-        if not (held or over):               # a pause in mid-air is not a release
-            continue
-        return spot, over
-    return None, False
-
-
-def _root_at(user32, point) -> int:
-    """The top-level window under a screen point, or 0 when there is none."""
-    hwnd = user32.WindowFromPoint(point)
-    if not hwnd:
-        return 0
-    return user32.GetAncestor(hwnd, GA_ROOT) or hwnd
-
-
-def _over_fl(user32, point) -> bool:
-    """Whether a screen point falls anywhere inside an FL Studio main window."""
-    root = _root_at(user32, point)
-    if not root:
-        return False
-    try:
-        return any(window[0] == root for window in live.fl_windows())
-    except Exception:
-        return False
-
-
-def _over_self(user32, point) -> bool:
-    """Whether the point is over this program's own window: letting go there is a cancel."""
-    root = _root_at(user32, point)
-    if not root:
-        return False
-    owner = wintypes.DWORD()
-    user32.GetWindowThreadProcessId(root, ctypes.byref(owner))
-    return owner.value == os.getpid()
+        point = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(point)):
+            raise OSError("读取鼠标位置失败。")
+        window = user32.WindowFromPoint(point)
+        # WebView2 has a child process of its own. Check both that window and its root.
+        owners = set()
+        if window:
+            for handle in {window, user32.GetAncestor(window, 2)}:
+                if handle:
+                    owner = wintypes.DWORD()
+                    user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+                    owners.add(owner.value)
+        if os.getpid() in owners:
+            return None, None
+        # Channel Rack, Playlist and Mixer can be detached top-level windows.
+        pid = next((pid for _, pid, _ in live.fl_windows() if pid in owners), None)
+        if not pid:
+            diagnostics.write("落点", f"松手位置未匹配 FL 窗口 · PID {sorted(owners)}", "warn")
+        return (point.x, point.y), pid
+    return None, None
 
 
 def dist_dir() -> Path:
@@ -148,7 +126,11 @@ class Api:
         self._initial_error = ""
         self._window = None
         self._insert_lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._drag: tuple[str, threading.Event] | None = None
+        self._pinned: tuple[tuple[int, int, str], str] | None = None
         self._favorite_lock = threading.Lock()
+        self._target_snapshot = None
         self._mac_link = ""
         self._mac_detected = ""
         self._mac_used: dict[str, tuple[int, int]] = {}
@@ -165,21 +147,35 @@ class Api:
         paths.extend(live.setting("known_projects", []) or [])   # picked by hand, once per project
         return tuple(dict.fromkeys(paths))
 
+    @diagnostics.action("目标", "指定当前工程")
     def pin_project(self, path: str) -> dict:
-        """Remember which file FL has open, so its channel count can be read before a send."""
-        windows = live.fl_windows()
-        if not windows:
-            return {"ok": False, "error": "FL Studio 没有在运行。先在 FL 里打开工程，再拖过去。"}
-        name = live.title_project(windows[0][2]) or ""
-        if not os.path.isfile(path):
-            return {"ok": False, "error": f"找不到 {path}"}
-        if name and os.path.basename(path).lower() != name.lower():
-            return {"ok": False, "error": f"{os.path.basename(path)} 不是 FL 里开着的那份（{name}）。"}
+        """Keep an explicit choice scoped to the FL process, window and document title."""
+        try:
+            window = live.pattern_window()
+            named = live.title_project(window[2])
+            if not named:
+                return {"ok": False, "error": "请先在 FL 中保存目标工程，再选择文件。"}
+            path = os.path.abspath(path)
+            live.pattern_window(window[1], window[0], os.path.basename(path), path)
+            live._read_target_project(path)
+        except (live.LiveError, FLPError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        self._pinned = (window, path)
         known = list(live.setting("known_projects", []) or [])
         if path not in known:
             known.append(path)
             live.set_setting("known_projects", known)
         return {"ok": True, "path": path, "name": os.path.basename(path)}
+
+    def _find_target(self, *, save=False, pid=None):
+        path = None
+        if self._pinned is not None:
+            window, chosen = self._pinned
+            if (pid is None or window[1] == pid) and live.fl_windows() == [window] and os.path.isfile(chosen):
+                path, pid = chosen, window[1]
+            else:
+                self._pinned = None
+        return live.find_target(path=path, known=self._known(), save=save, pid=pid, continue_log=save)
 
     def open_file(self) -> dict:
         """Pick a project file with the system dialog."""
@@ -206,22 +202,18 @@ class Api:
         windows = live.fl_windows()
         if not windows:
             return {"ok": False, "error": "FL Studio 没有在运行。先在 FL 里打开工程，再拖过去。"}
-        name = live.title_project(windows[0][2]) or ""
+        if len(windows) != 1:
+            return {"ok": False, "error": live.MULTIPLE_FL}
         import webview
 
         chosen = self._window.create_file_dialog(
             webview.OPEN_DIALOG, allow_multiple=False,
             file_types=("FL Studio 工程 (*.flp;*.zip)", "所有文件 (*.*)"))
         if not chosen:
-            return {"ok": False}
-        path = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
-        if name and os.path.basename(path).lower() != name.lower():
-            return {"ok": False, "error": f"选的不是 FL 里开着的那份（{name}）"}
-        known = list(live.setting("known_projects", []) or [])
-        if path not in known:
-            known.append(path)
-            live.set_setting("known_projects", known)
-        return {"ok": True, "path": path, "name": os.path.basename(path)}
+            return {"ok": False, "cancelled": True}
+        if live.fl_windows() != windows:
+            return {"ok": False, "error": "FL 当前工程已经切换，请重新选择。"}
+        return self.pin_project(str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen))
 
     def projects(self) -> list[dict]:
         """List projects opened through FL Transfer's web window and projects with favorites."""
@@ -258,9 +250,11 @@ class Api:
         except (TransferError, OSError) as exc:
             return {"ok": False, "error": str(exc)}
 
+    @diagnostics.action("工程", "打开来源工程")
     def open(self, path: str) -> dict:
         try:
             full = os.path.abspath(path)
+            diagnostics.write("工程", f"正在读取 {os.path.basename(full)}")
             current = self._source
             # Re-check the actual file even for an existing library entry. Never cache a song copy.
             if current and _project_key(current.path) == _project_key(full) and os.path.isfile(full) and not current.changed_on_disk():
@@ -319,6 +313,7 @@ class Api:
         return {"columns": flat, "seconds": wave.seconds}
 
     # ------------------------------------------------------------------ favorites
+    @diagnostics.action("收藏", "添加收藏")
     def star(self, key: str, source_path: str = "") -> bool:
         src = self._source
         if not src or (source_path and src.path != source_path):
@@ -333,10 +328,12 @@ class Api:
                 return True
             return presets.toggle(src, key)
 
+    @diagnostics.action("收藏", "移除收藏")
     def unstar(self, path: str, key: str) -> bool:
         with self._favorite_lock:
             return favorites.remove(path, key)
 
+    @diagnostics.action("收藏", "打开收藏")
     def open_favorite(self, path: str, key: str) -> dict:
         item = favorites.find(path, key)
         if not item or item.kind not in ("pattern", "channel"):
@@ -359,6 +356,7 @@ class Api:
         except (OSError, FLPError) as exc:
             return {"ok": False, "error": str(exc)}
 
+    @diagnostics.action("收藏", "拖出混音台收藏")
     def drag_favorite(self, path: str, key: str) -> dict:
         if not self._insert_lock.acquire(blocking=False):
             return {"ok": False, "error": "请先结束上一次拖放。"}
@@ -401,6 +399,7 @@ class Api:
             return None
         return Path(result[0] if isinstance(result, (list, tuple)) else result)
 
+    @diagnostics.action("路由", "复用路由组合")
     def use_routes(self, path: str, key: str, saved: bool, merge: bool) -> dict:
         """Write a connected group into a standalone FLP or a fresh copy of a target."""
         try:
@@ -515,7 +514,54 @@ class Api:
     def _is_pattern(key: str) -> bool:
         return key.startswith("p")
 
+    def logs(self) -> dict:
+        return diagnostics.recent()
+
+    def open_log_folder(self) -> dict:
+        folder = diagnostics.recent(0)["folder"]
+        if not folder or not os.path.isdir(folder):
+            return {"ok": False, "error": "日志目录不可用，请复制当前日志。"}
+        return self.reveal(folder)
+
+    def export_logs(self, text: str) -> dict:
+        """Save the user's filtered selection as human-readable UTF-8."""
+        if self._window is None or not text or len(text) > 2_000_000:
+            return {"ok": False, "error": "请重新选择要导出的日志。"}
+        import webview
+
+        chosen = self._window.create_file_dialog(
+            webview.SAVE_DIALOG, allow_multiple=False, file_types=("文本文件 (*.txt)",),
+            save_filename=time.strftime("FL-Transfer-%Y%m%d-%H%M%S.txt"))
+        if not chosen:
+            return {"ok": False, "cancelled": True}
+        path = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        if path.suffix.lower() != ".txt":
+            path = Path(str(path) + ".txt")
+        try:
+            with path.open("x", encoding="utf-8-sig") as file:
+                file.write(text)
+            return {"ok": True, "path": str(path)}
+        except FileExistsError:
+            return {"ok": False, "error": "已有同名文件，请换个文件名。"}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def log_ui_error(self, message: str) -> None:
+        diagnostics.write("界面", message[:2000], "error")
+
     def target(self) -> dict:
+        status = self._target_status()
+        if status != self._target_snapshot:
+            self._target_snapshot = status
+            target = status.get("target")
+            if target:
+                diagnostics.write("目标", f"{target['name']} · PID {target['pid']} · "
+                                  f"{target['channels']} 个通道 · 下一个 Pattern {target['nextPattern']}")
+            elif status.get("error"):
+                diagnostics.write("目标", status["error"], "warn" if status["running"] else "info")
+        return status
+
+    def _target_status(self) -> dict:
         if sys.platform == "darwin" and self._mac_link:
             path = self._mac_link
             try:
@@ -526,7 +572,7 @@ class Api:
                 return {"running": False, "target": None, "linked": True, "patternPath": path,
                         "error": "目标文件已移动，请重新关联。"}
         try:
-            target = live.find_target(known=self._known())
+            target = self._find_target()
         except live.TargetUnknown as exc:
             return {"running": True, "target": None, "error": str(exc), "needPath": exc.name or ""}
         except live.LiveError as exc:
@@ -541,50 +587,66 @@ class Api:
                                             "nextPattern": target.next_pattern,
                                             "pid": target.pid}}
 
+    @diagnostics.action("发送", "发送到 FL")
     def send(self, keys: list[str], midi_only: bool = False, save_first: bool = False) -> dict:
-        return self._deliver(keys, midi_only=midi_only, save_first=save_first)
+        if not self._send_lock.acquire(blocking=False):
+            return {"ok": False, "error": "上次发送还未完成，请稍候。"}
+        try:
+            return self._deliver(keys, midi_only=midi_only, save_first=save_first)
+        finally:
+            self._send_lock.release()
 
-    def _deliver(self, keys: list[str], midi_only: bool = False, save_first: bool = False) -> dict:
-        if self._source is None:
-            return {"ok": False, "error": "先选一个工程"}
-        # A command-line send has no drop coordinates and may replace Master.
+    def _deliver(self, keys: list[str], midi_only: bool = False, save_first: bool = False, *,
+                 pid: int | None = None, source: model.Source | None = None) -> dict:
+        src = source or self._source
+        if src is None or not keys:
+            return {"ok": False, "error": "请先选择工程和素材。"}
+        if src is not self._source:
+            return {"ok": False, "error": "来源工程已切换，请重新选择素材。"}
         if any(k.startswith("i") for k in keys):
             return {"ok": False, "error": "请把混音台预设直接拖到 FL 的目标轨道。"}
-        # A Pattern's notes carry the channel numbers FL will give the new channels, so the count
-        # has to come from the file on disk: saving FL first is the only way to know it.
         wants_pattern = any(self._is_pattern(k) for k in keys)
         try:
-            if sys.platform == "darwin":
-                if not wants_pattern and not save_first:
-                    # A channel preset carries no destination indices. Unsaved and unnamed FL
-                    # documents can receive it, and no Accessibility access is needed.
-                    files = []
-                    for file, _, _ in self._source.send_plan(keys):
-                        live.send(file, wait=True)
-                        files.append(file.name)
-                    if self._mac_link:
-                        try:
-                            self._mac_used[self._mac_link] = live._file_stamp(self._mac_link)
-                        except OSError:
-                            pass  # the channel has already been handed to FL
-                    return {"ok": True, "files": files}
-                if not macos.accessibility(prompt=True):
-                    raise live.LiveError("自动保存需要辅助功能权限。也可在 FL 按 ⌘S，点「关联目标」后拖入 Pattern。")
+            if sys.platform == "win32":
+                live.start_send_log(src.path, "拖放" if pid else "发送", len(keys))
+                live.record_send_log("素材 = " + ", ".join(keys))
+            # Plain channel presets have no destination indices, even for an unsaved project.
+            if not wants_pattern and not save_first:
+                files = []
+                for file, _, _ in src.send_plan(keys):
+                    if sys.platform == "win32":
+                        live.pattern_window(pid)
+                        live.record_send_log(f"通道预设 = {file.name}（无需定位工程）")
+                    live.send(file, wait=True)
+                    files.append(file.name)
+                    if sys.platform == "win32":
+                        live.mark_unsure(pid)
+                if self._mac_link:
+                    try:
+                        self._mac_used[self._mac_link] = live._file_stamp(self._mac_link)
+                    except OSError:
+                        pass  # the channel has already been handed to FL
+                return {"ok": True, "files": files}
+            if sys.platform == "darwin" and not macos.accessibility(prompt=True):
+                raise live.LiveError("自动保存需要辅助功能权限。也可在 FL 按 ⌘S，点「关联目标」后拖入 Pattern。")
             if sys.platform == "darwin" and self._mac_link:
                 mac_transfer.check_link(mac_transfer.saved_target(self._mac_link))
                 target = live.find_target(path=self._mac_link, save=True)
             else:
-                target = live.find_target(known=self._known(), save=wants_pattern or save_first)
+                target = self._find_target(save=True, pid=pid)
             if target.unsure:
-                return {"ok": False, "error": "FL 里这个工程的通道数不确定（有东西进了 FL 但没被记录）。"
-                                               "先在 FL 里保存一次，再发送 Pattern。"}
-            plan = self._source.send_plan(keys, target, midi_only=midi_only)
+                return {"ok": False, "error": "请先在 FL 保存工程，再发送 Pattern 以确认通道数。"}
+            # Pattern notes refer to absolute channel indices in the freshly saved destination.
+            plan = src.send_plan(keys, target, midi_only=midi_only)
             lines = []
             for path, channels, patterns in plan:
+                if src is not self._source:
+                    raise live.LiveError("来源工程已切换，请重新选择素材。")
                 live.record_send_log(f"准备交给 FL = {path.name}（{channels} 个通道，{patterns} 个 Pattern）")
-                if sys.platform == "darwin" and patterns:
+                if patterns:
                     live.send(path, wait=True, pattern_target=target)
-                    self._mac_used[target.path] = target.stamp
+                    if sys.platform == "darwin":
+                        self._mac_used[target.path] = target.stamp
                 else:
                     live.send(path, wait=True)
                 target.sent(channels, patterns)
@@ -593,10 +655,37 @@ class Api:
                     "nextChannel": target.next_channel, "nextPattern": target.next_pattern}
         except live.TargetUnknown as exc:
             return {"ok": False, "error": str(exc), "needPath": exc.name or ""}
-        except (FLPError, live.LiveError, OSError, RuntimeError) as exc:
+        except (FLPError, live.LiveError, OSError, RuntimeError, ValueError, KeyError) as exc:
             return {"ok": False, "error": str(exc)}
 
     # ---------------------------------------------------------------- dragging onto FL
+    @diagnostics.action("拖放", "拖出自动化")
+    def drag_automation(self, key: str, source_path: str) -> dict:
+        """An automation channel is a standalone preset. FL handles the actual OLE drop."""
+        src = self._source
+        if sys.platform != "win32" or src is None or src.path != source_path:
+            return {"ok": False, "error": "来源工程已切换，请重新拖动。"}
+        if not (key.startswith("c") and key[1:].isdecimal() and
+                src.channels.get(int(key[1:]), {}).get("type") == model.AUTOMATION):
+            return {"ok": False, "error": "找不到这条自动化。"}
+        if not self._insert_lock.acquire(blocking=False):
+            return {"ok": False, "error": "请先结束上一次拖放。"}
+        try:
+            diagnostics.write("拖放", f"{os.path.basename(src.path)} · {key} · 生成自动化预设")
+            path = src.drag_file(key)
+            if src is not self._source:
+                return {"ok": False, "cancelled": True}
+            diagnostics.write("拖放", f"{key} · {path.name} · Windows 文件拖放")
+            if not native_drag.drag_file(self._window, path):
+                return {"ok": False, "cancelled": True, "native": True}
+            live.mark_unsure()
+            return {"ok": True, "native": True, "files": [path.name]}
+        except Exception as exc:
+            return {"ok": False, "error": f"自动化拖放未完成。{exc}"}
+        finally:
+            self._insert_lock.release()
+
+    @diagnostics.action("拖放", "拖出混音台预设")
     def drag_insert(self, number: int, source_path: str) -> dict:
         """One request per gesture. Only the OS drop target decides where an insert lands."""
         src = self._source
@@ -621,60 +710,45 @@ class Api:
         finally:
             self._insert_lock.release()
 
-    def drag_begin(self, key: str) -> dict:
-        """Watch a channel or pattern gesture for a release over FL."""
-        if self._source is None:
-            return {"ok": False, "error": "先选一个工程"}
-        if sys.platform == "darwin":
-            return {"ok": False, "error": "Mac 素材请使用系统文件拖放。"}
-        if key.startswith("i"):
-            return {"ok": False, "error": "混音台预设需要使用系统文件拖放。"}
-        self._drag_cancel()
-        self._drop = {}
+    @diagnostics.action("拖放", "拖动素材")
+    def drag_begin(self, key: str, source_path: str = "", token: str = "") -> dict:
+        """Each WebView worker returns the outcome of just its own gesture."""
+        src = self._source
+        if src is None or (source_path and src.path != source_path):
+            return {"ok": False, "error": "来源工程已切换，请重新拖动。"}
+        if sys.platform != "win32" or key.startswith("i"):
+            return {"ok": False, "error": "请使用系统文件拖放。"}
+        if not (key[1:].isdecimal() and ((key.startswith("p") and int(key[1:]) in src.patterns)
+                or (key.startswith("c") and int(key[1:]) in src.channels))):
+            return {"ok": False, "error": "找不到所选素材，请重新打开来源工程。"}
+        if not self._send_lock.acquire(blocking=False):
+            return {"ok": False, "error": "上次发送还未完成，请稍候。"}
         stop = threading.Event()
-        self._drag = (key, stop)
-        worker = self._watch_drop
-        threading.Thread(target=worker, args=(key, stop), daemon=True,
-                         name="fltransfer-drop").start()
-        return {"ok": True, "key": key}
-
-    def drag_cancel(self) -> None:
-        """The pointer was released inside the window: nothing was dropped."""
-        self._drag_cancel()
-
-    def drag_result(self) -> dict:
-        """What became of the last drag, empty while it is still in flight."""
-        return dict(getattr(self, "_drop", {}) or {})
-
-    def _drag_cancel(self) -> None:
-        drag = getattr(self, "_drag", None)
-        if drag is not None:
-            drag[1].set()
+        self._drag = (token, stop)
+        try:
+            diagnostics.write("拖放", f"{os.path.basename(src.path)} · {key} · 等待松开鼠标")
+            point, pid = _follow_pointer(stop)
+            if stop.is_set() or point is None:
+                return {"ok": False, "cancelled": True}
+            if not pid:
+                return {"ok": False, "error": "请在 FL Studio 窗口内松手，这次没有发送。"}
+            diagnostics.write("落点", f"FL Studio · PID {pid}")
+            return self._deliver([key], pid=pid, source=src)
+        except OSError as exc:
+            return {"ok": False, "error": f"无法确认落点。{exc}"}
+        finally:
             self._drag = None
+            self._send_lock.release()
 
-    def _watch_drop(self, key: str, stop: threading.Event) -> None:
-        try:
-            point, over_fl = _follow_pointer(stop)
-        except Exception as exc:
-            if not stop.is_set():
-                self._drop = {"ok": False, "error": f"无法确认落点：{exc}"}
-            return
-        if stop.is_set():
-            return
-        if point is None:
-            self._drop = {"ok": False, "cancelled": True}
-            return
-        if not over_fl:
-            self._drop = {"ok": False, "error": "松开的地方不是 FL Studio 窗口，这次没有发送。"}
-            return
-        try:
-            self._drop = self._deliver([key])
-        except Exception as exc:                   # never leave the page waiting on an empty dict
-            import traceback
+    def drag_cancel(self, token: str) -> None:
+        self._drag_cancel(token)
 
-            traceback.print_exc()
-            self._drop = {"ok": False, "error": f"发送没有完成：{exc}"}
+    def _drag_cancel(self, token: str | None = None) -> None:
+        drag = self._drag
+        if drag and (token is None or drag[0] == token):
+            drag[1].set()
 
+    @diagnostics.action("导出", "导出混音台预设")
     def export_inserts(self) -> dict:
         """Write each insert to its own .fst in the project export folder."""
         if self._source is None:
@@ -718,6 +792,7 @@ class Api:
             return {"ok": False, "error": str(exc)}
         return {"ok": True}
 
+    @diagnostics.action("工程", "合并到工程")
     def merge(self, keys: list[str], midi_only: bool = False) -> dict:
         if self._source is None:
             return {"ok": False, "error": "先选一个工程"}
@@ -903,6 +978,19 @@ def run_window(api: Api, *, check=None) -> int:
 
 
 def main(initial: str = "") -> int:
+    if sys.platform == "win32":
+        diagnostics.start()
+    try:
+        return _launch(initial)
+    except Exception:
+        import traceback
+        diagnostics.write("程序", traceback.format_exc(limit=10), "error")
+        raise
+    finally:
+        diagnostics.write("程序", "窗口已关闭")
+
+
+def _launch(initial: str) -> int:
     api = Api()
     if initial:
         api._initial_error = api.open(initial).get("error", "")

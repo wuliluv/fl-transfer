@@ -76,7 +76,7 @@ export const InsertCard = memo(function InsertCard({ item, api, source, disabled
   </Glass>;
 });
 
-// On Mac, start AppKit while the original press is still held. A click only selects.
+// Start AppKit or OLE while the original press is still held. A click only selects.
 function useNativeDrag(drag: (alternate: boolean) => Promise<SendResult>, report: Drop) {
   const press = useRef<{ id: number; x: number; y: number; alternate: boolean } | null>(null);
   const moved = useRef(false);
@@ -109,67 +109,62 @@ function useNativeDrag(drag: (alternate: boolean) => Promise<SendResult>, report
   };
 }
 
-/** Windows uses its existing targeted handoff. */
-function useClipDrag(api: Bridge, clip: ClipView, color: string, report: Drop, preview: (p: Preview | null) => void) {
+let gesture = 0;
+
+// The Windows host watches the physical mouse release, including outside WebView2.
+// Each gesture owns one request, so a late result cannot complete the next gesture.
+function useClipDrag(api: Bridge, source: string, clip: ClipView, color: string, report: Drop,
+                     preview: (p: Preview | null) => void) {
   const cleanup = useRef<(() => void) | null>(null);
   const moved = useRef(false);
-  useEffect(() => () => cleanup.current?.(), []);
+  useEffect(() => () => cleanup.current?.(), [source]);
   return {
     moved,
     down(e: ReactPointerEvent<HTMLButtonElement>) {
       if (e.button !== 0 || !e.isPrimary || !clip.enabled || e.pointerType === "touch") return;
       cleanup.current?.();
-      const x = e.clientX, y = e.clientY, id = e.pointerId, element = e.currentTarget;
-      element.setPointerCapture(id);
+      const x = e.clientX, y = e.clientY, id = e.pointerId, token = String(++gesture);
+      e.currentTarget.setPointerCapture(id);
       moved.current = false;
-      let stopped = false;
-      let timer = 0;
-      const start = api.drag_begin(clip.key);
+      let done = false;
       function move(event: PointerEvent) {
         if (event.pointerId !== id || !(event.buttons & 1)) return;
-        if (Math.hypot(event.clientX - x, event.clientY - y) > 7) moved.current = true;
-        if (moved.current) preview({ x: event.clientX, y: event.clientY, color, name: clip.name });
+        if (!moved.current) {
+          if (Math.hypot(event.clientX - x, event.clientY - y) < 7) return;
+          moved.current = true;
+          api.drag_begin(clip.key, source, token).catch(failed).then(result => {
+            if (!done) { finish(false); report(result); }
+          });
+        }
+        preview({ x: event.clientX, y: event.clientY, color, name: clip.name });
       }
-      function stop(cancel = true) {
-        if (stopped) return;
-        stopped = true;
+      function finish(cancel: boolean) {
+        if (done) return;
+        done = true;
         cleanup.current = null;
-        window.clearTimeout(timer);
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", release);
-        window.removeEventListener("pointercancel", cancelGesture);
+        window.removeEventListener("pointercancel", cancelPointer);
         window.removeEventListener("keydown", escape);
         window.removeEventListener("blur", hide);
-        preview(null);
-        if (cancel) void start.then(() => api.drag_cancel()).catch(() => {});
+        hide();
+        if (cancel && moved.current) void api.drag_cancel(token).catch(() => {});
       }
       function hide() { preview(null); }
-      function cancelGesture() { stop(); }
-      function escape(event: KeyboardEvent) { if (event.key === "Escape") stop(); }
+      function cancelPointer(event: PointerEvent) { if (event.pointerId === id) finish(true); }
+      function escape(event: KeyboardEvent) { if (event.key === "Escape") finish(true); }
       function release(event: PointerEvent) {
         if (event.pointerId !== id) return;
         hide();
-        if (!moved.current || (event.clientX >= 0 && event.clientY >= 0 &&
-          event.clientX < window.innerWidth && event.clientY < window.innerHeight)) stop();
+        // A different FL window can overlap this WebView. Let WindowFromPoint decide.
+        if (!moved.current) finish(false);
       }
-      const poll = async () => {
-        if (stopped) return;
-        const result = await api.drag_result().catch(failed);
-        if (stopped) return;
-        if (typeof result.ok === "boolean") { stop(false); report(result); }
-        else timer = window.setTimeout(poll, 125);
-      };
-      cleanup.current = cancelGesture;
+      cleanup.current = () => finish(true);
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", release);
-      window.addEventListener("pointercancel", cancelGesture);
+      window.addEventListener("pointercancel", cancelPointer);
       window.addEventListener("keydown", escape);
       window.addEventListener("blur", hide);
-      start.catch(failed).then(result => {
-        if (stopped) return;
-        if (!result.ok) { stop(false); report(result); }
-        else timer = window.setTimeout(poll, 130);
-      });
     },
   };
 }
@@ -213,10 +208,12 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
   const isPattern = clip.kind === "pattern";
   const isAudio = clip.kind === "audio";
   const color = tint(clip.color, isPattern ? parseInt(clip.key.slice(1)) || 0 : isAudio ? 4 : clip.automation ? 3 : 2);
-  const drag = useClipDrag(api, clip, color, report, preview);
-  const native = useNativeDrag(alt => api.drag_asset(source, clip.key, macTarget || "",
-    alt && (isPattern || isAudio), false), report);
   const useMac = macTarget !== undefined;
+  const useFile = useMac || clip.automation;
+  const drag = useClipDrag(api, source, clip, color, report, preview);
+  const native = useNativeDrag(alt => useMac
+    ? api.drag_asset(source, clip.key, macTarget || "", alt && (isPattern || isAudio), false)
+    : api.drag_automation(clip.key, source), report);
   const format = macTarget ? "带音源 .fst" : (clip.noteChannels || 0) > 1 ? "音符 .mid" : "音符 .fsc";
   const icon = isPattern ? "notes" : isAudio ? "wave" : clip.automation ? "automation" : "plugin";
   const detail = clip.sampleName || clip.detail;
@@ -226,8 +223,8 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
       data-key={clip.key} style={style(color)}>
     <button className="clip-select" aria-pressed={selected} disabled={disabled || !clip.enabled}
       title={clip.enabled ? clip.name + " · " + detail : clip.whyNot}
-      {...(useMac ? native.bind : { onPointerDown: drag.down })}
-      onClick={e => { if (!e.detail || !(useMac ? native : drag).moved.current) select(clip.key, e.ctrlKey || e.shiftKey || e.metaKey); }}>
+      {...(useFile ? native.bind : { onPointerDown: drag.down })}
+      onClick={e => { if (!e.detail || !(useFile ? native : drag).moved.current) select(clip.key, e.ctrlKey || e.shiftKey || e.metaKey); }}>
       <div className="clip-head">
         <Icon name={icon} size={16}/><span className="ellipsis">{clip.name}</span>
       </div>

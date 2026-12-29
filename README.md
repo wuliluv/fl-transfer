@@ -1,24 +1,24 @@
 # FL Transfer
 
-从一个 FL Studio 工程里挑出 **混音台效果链、Pattern、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
+从一个 FL Studio 工程里挑出 **混音台效果链、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0/FL-Transfer-Setup-1.5.0-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0/FL-Transfer-1.5.0-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.1/FL-Transfer-Setup-1.5.1-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.1/FL-Transfer-1.5.1-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.1)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
-[安装与启动](#安装与启动) · [Mac 版](#macos-预览版) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
+[安装与启动](#安装与启动) · [Mac 版](#macos-预览版) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [操作日志](#windows-操作日志) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
 
 ![混音台预设卡片，显示轨道名称、效果器链、槽位和通道数](docs/web-mixer.png)
 
 ## 安装与启动
 
-**v1.5.0** 打开工程时会自动整理单轨预设和跨轨路由。点星标可以把单轨、整组路由、Pattern 或通道保存在本地。
+**Windows v1.5.1** 改进了 Pattern 拖放和目标工程识别，自动化可直接拖到通道机架。按 `Ctrl + L` 可以查看操作日志。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.0-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.1-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
@@ -92,6 +92,8 @@
 | 想做什么 | 操作 |
 | --- | --- |
 | 找到一段旋律 | 进入「带音符」，按 `Ctrl + F` 搜索，用卡片上的音符缩略图核对 |
+| 拖入单个 Pattern（Windows） | 先在 FL 中保存目标工程。将样式卡片拖到 FL 窗口松手，音符会随对应的音源一起导入 |
+| 复用自动化曲线（Windows） | 把「自动化」卡片拖到 FL 通道机架的空白处，或选中后点「发送到 FL」。导入后请重新关联要控制的参数 |
 | 复用多个 Pattern | 按住 `Ctrl` 或 `Shift` 逐个点选，再点「发送到 FL」。同一批 Pattern 只加载一次共用的音源 |
 | 复制单个采样或乐器 | 将通道卡片拖进 FL 窗口。目标电脑需要能找到相应采样或插件 |
 | 合并并保留原文件 | 选择素材，点「合并到工程」，选一份目标 `.flp`。合并结果另存为新文件 |
@@ -100,7 +102,21 @@
 在素材列表中，`Ctrl + A` 选中当前筛选结果里可用的素材，`Esc` 清除搜索或选择。右上角的圆形按钮可切换**潮汐、暮紫、烟晶**三种配色，下次启动会沿用上次选择。
 
 > [!IMPORTANT]
-> 点击「发送到 FL」发送 Pattern 前，工具会让 FL 保存当前目标工程，再读取通道数，确保音符落在对应的音源上。新工程请先在 FL 中保存一次。拖放混音台预设不会触发这一步。
+> Windows 拖入或发送 Pattern 前，工具会让 FL 保存当前目标工程，再读取通道数，确保音符落在对应的音源上。请只开一个接收工程。拖放自动化和混音台单轨不需要保存目标工程。
+
+如果右上角显示「待定位」，点窗口底部的**指定 FL 当前工程的位置**，选择 FL 正在使用的那份 `.flp` 或 `.zip`，再拖一次。程序会检查 FL 的近期工程、常用保存位置及工程专属子目录。遇到多份同名文件，需要你选择当前打开的那份。
+
+## Windows 操作日志
+
+点右上角的**日志**或按 `Ctrl + L`。拖放失败时，也可直接点底部的「查看日志」。
+
+![Windows 操作日志示例，显示一次拖放失败、自动化交接及按操作编号查看记录的入口](docs/windows-logs.png)
+
+1. 点**仅看异常**找到报错，或按工程名、预设名、报错文字搜索。
+2. 点右侧的 **#编号**，查看同一次操作的落点识别、目标工程、保存和发送记录。点一条记录可以展开详细内容。
+3. **复制**和**导出**只包含筛选出的记录，按时间先后排列。排查较早的问题可以点「打开日志目录」。
+
+窗口显示最近 300 条记录。原始日志保存在程序旁的 `Data/Logs/FL-Transfer.log`，单个文件约 1 MB，连同旧日志最多保留 4 份。目录无法写入时，窗口会提示你在退出前导出。日志只保存在本机，可能包含工程名、文件路径与预设名，分享前请先检查内容。
 
 ## 从源码运行
 

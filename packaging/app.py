@@ -59,7 +59,8 @@ def selftest(report: str, project: str | None) -> int:
 def web_selftest(report: str, project: str | None) -> int:
     """Exercise the packaged WebView2, Python bridge, resources and file-drop host."""
     import time
-    from fltransfer import __version__, model, webui
+    import tempfile
+    from fltransfer import __version__, diagnostics, model, storage, webui
 
     info = {"ok": False, "version": __version__, "frozen": bool(getattr(sys, "frozen", False))}
 
@@ -72,6 +73,8 @@ def web_selftest(report: str, project: str | None) -> int:
                     ready: !!document.querySelector(".welcome, .workspace"),
                     name: document.querySelector(".title-project")?.textContent || "",
                     bridge: typeof window.pywebview?.api?.drag_insert === "function",
+                    pattern_drag: window.pywebview?.api?.drag_begin?.length === 3,
+                    automation_drag: window.pywebview?.api?.drag_automation?.length === 2,
                     cards: document.querySelectorAll(".clip").length,
                     engine: navigator.userAgent,
                     icon: !!document.querySelector(".brand-icon")?.naturalWidth,
@@ -84,7 +87,14 @@ def web_selftest(report: str, project: str | None) -> int:
                 time.sleep(.1)
             info.update(view or {})
             info["native_drag"] = hasattr(window.native, "DoDragDrop")
-            info["ok"] = (all(info.get(k) for k in ("ready", "icon", "bridge", "wallpaper", "native_drag"))
+            window.evaluate_js('document.querySelector(".log-toggle")?.click()')
+            for _ in range(50):
+                if window.evaluate_js('!!document.querySelector("dialog[open] .log-entry")'):
+                    info["logs"] = True
+                    break
+                time.sleep(.1)
+            info["ok"] = (all(info.get(k) for k in ("ready", "icon", "bridge", "wallpaper", "native_drag",
+                                                    "pattern_drag", "automation_drag", "logs"))
                           and "Edg/" in info.get("engine", "") and not info.get("error")
                           and (not project or info.get("name") == Path(project).name))
         except Exception:
@@ -92,14 +102,23 @@ def web_selftest(report: str, project: str | None) -> int:
         finally:
             window.destroy()
 
+    # Self-tests must not write to a user's project history, favorites or diagnostic log.
+    original_directory = storage.directory
     try:
-        api = webui.Api()
-        if project:
-            api._source = model.Source(os.path.abspath(project))
-            info["tracks"] = len(api._source.mixer)
-        webui.run_window(api, check=inspect_window)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            storage.directory = lambda: Path(folder)
+            (Path(folder) / "settings.json").write_text("{}", encoding="utf-8")
+            (Path(folder) / "favorites.json").write_text("[]", encoding="utf-8")
+            diagnostics.start()
+            api = webui.Api()
+            if project:
+                api._source = model.Source(os.path.abspath(project))
+                info["tracks"] = len(api._source.mixer)
+            webui.run_window(api, check=inspect_window)
     except Exception:
         info["error"] = traceback.format_exc()
+    finally:
+        storage.directory = original_directory
     Path(report).write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0 if info["ok"] else 1
 

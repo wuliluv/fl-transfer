@@ -327,3 +327,52 @@ aside.glass { background:#04194068 }
   .inserts { grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr)) }
   .fav-actions button { padding-inline:10px }
 }
+
+/* The dialog is opaque enough to read over every wallpaper, without a live blur pass. */
+.log-toggle { color:var(--dim); font-size:13px; padding:7px 10px; gap:6px; margin-right:4px; border-radius:12px }
+.log-toggle:hover { background:#ffffff21; color:white }
+.connection .ellipsis { max-width:clamp(100px,16vw,225px) }
+.connection i { flex:none }
+.log-viewer { color:#f4f8ff; width:min(830px,calc(100vw - 54px)); height:min(640px,calc(100dvh - 60px)); padding:0;
+  border:1px solid #b9ddff70; border-radius:24px; box-shadow:inset 0 1px #ffffff38,0 30px 90px #010d2b77;
+  background:linear-gradient(145deg,#254666,#132e4f 52%,#173c61); overflow:hidden }
+[data-theme="1"] .log-viewer { background:linear-gradient(145deg,#453565,#28224e 52%,#322464) }
+[data-theme="2"] .log-viewer { background:linear-gradient(145deg,#384456,#192336 52%,#263145) }
+.log-viewer::backdrop { background:#02112880 }
+.log-panel { height:100%; display:flex; flex-direction:column; padding:20px 23px 16px; gap:14px }
+.log-head,.log-filter,.log-filter label,.log-actions,.log-cat { display:flex; align-items:center; gap:10px }
+.log-head h2 { font-size:19px; margin:0; font-weight:650 }
+.log-head small,.log-note { font-size:12px; color:var(--muted) }
+.log-head small { margin-left:3px }
+.log-filter label { flex:1; padding:0 13px; min-width:0; background:#0617355c; border:1px solid var(--line); color:var(--muted); border-radius:12px }
+.log-filter label:focus-within { border-color:#afd9ff }
+.log-filter input { height:36px; flex:1; min-width:0; font-size:13px; color:#fff }
+.log-filter input::placeholder { color:var(--muted) }
+.log-filter button,.log-actions button { padding:0 14px; height:38px; border-radius:12px; border:1px solid var(--line); font-size:13px; background:#ffffff0c }
+.log-filter button:hover,.log-actions button:enabled:hover { background:#ffffff24 }
+.log-filter button[aria-pressed="true"] { color:#ffddad; border-color:#ffce8880; background:#ffbb5826 }
+.log-list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; border-block:1px solid var(--line); scrollbar-width:thin; scrollbar-color:#c5dcff52 transparent }
+.log-list p { color:var(--dim); text-align:center; padding:45px 0 }
+.log-entry { display:grid; grid-template-columns:116px 62px minmax(0,1fr) 44px; gap:8px; padding:10px 3px;
+  font-size:13px; line-height:21px; border-bottom:1px solid #ffffff12; align-items:start }
+.log-entry:last-child { border:0 }
+.log-entry time,.log-entry button { color:var(--muted); font:12px/21px Consolas,monospace }
+.log-entry button { border-radius:7px; background:#ffffff0c }
+.log-entry button:hover { background:#ffffff26; color:#fff }
+.log-cat { gap:7px; font-size:12px; color:var(--dim) }
+.log-cat i { width:6px; height:6px; border-radius:50%; background:currentColor; color:#89caff }
+.log-entry.warn .log-cat i,.log-entry.warn summary { color:#ffda99 }
+.log-entry.error .log-cat i,.log-entry.error summary { color:#ffb5ae }
+.log-entry summary { cursor:pointer; list-style:none; display:block }
+.log-entry summary:hover { text-decoration:underline; text-underline-offset:3px }
+.log-entry details[open] summary { white-space:pre-wrap; user-select:text; overflow-wrap:anywhere }
+.log-entry pre { margin:5px 0 1px; padding:4px 9px; color:var(--muted); background:#05122945; font:12px/1.75 Consolas,"Microsoft YaHei UI",monospace;
+  user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; border-radius:10px }
+.log-actions button:last-child { background:#daeeff; color:#19355d; font-weight:600; min-width:112px }
+.log-actions button:last-child:enabled:hover { background:white }
+.log-actions button:disabled { opacity:.55 }
+.log-note { margin-top:-5px }
+@media (max-height:570px) {
+  .log-panel { padding:13px 18px; gap:10px }
+  .log-viewer { height:calc(100dvh - 36px) }
+}
