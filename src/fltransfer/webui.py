@@ -22,7 +22,7 @@ import zipfile
 from ctypes import wintypes
 from pathlib import Path
 
-from . import export, favorites, flp, live, mixer, model, native_drag, peaks, presets, routing
+from . import export, favorites, flp, live, mac_transfer, mixer, model, native_drag, peaks, presets, routing
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -149,6 +149,8 @@ class Api:
         self._window = None
         self._insert_lock = threading.Lock()
         self._favorite_lock = threading.Lock()
+        self._mac_link = ""
+        self._mac_used: dict[str, tuple[int, int]] = {}
 
     # ---------------------------------------------------------------- projects
     def _known(self) -> tuple[str, ...]:
@@ -372,29 +374,44 @@ class Api:
         finally:
             self._insert_lock.release()
 
-    def use_routes(self, path: str, key: str, saved: bool, merge: bool) -> dict:
-        """Write the already prepared group into a standalone FLP or a fresh copy of a target."""
+    def _route_asset(self, path: str, key: str, saved: bool) -> tuple[bytes, str]:
+        if saved:
+            asset = presets.favorite_asset(path, key, "routes")
+            return asset.read_bytes(), asset.stem.rsplit(" - ", 1)[0]
+        src = self._source
+        if not src or src.path != path:
+            raise TransferError("来源工程已切换，请重试。")
+        return presets.prepared(src).materialize(key)
+
+    def _choose_flp(self, *, filename: str = "", directory: str = "", title: str = "") -> Path | None:
+        if sys.platform == "darwin":
+            from .macos_drag import project_dialog
+            return project_dialog(self._window, filename=filename, title=title)
         import webview
 
+        options = {"file_types": ("FL Studio 工程 (*.flp)",)}
+        if filename:
+            options["save_filename"] = filename
+        if directory:
+            options.update(directory=directory, file_types=("FL Studio 工程 (*.flp)", "所有文件 (*.*)"))
+        result = self._window.create_file_dialog(
+            webview.SAVE_DIALOG if filename else webview.OPEN_DIALOG, allow_multiple=False, **options)
+        if not result:
+            return None
+        return Path(result[0] if isinstance(result, (list, tuple)) else result)
+
+    def use_routes(self, path: str, key: str, saved: bool, merge: bool) -> dict:
+        """Write a connected group into a standalone FLP or a fresh copy of a target."""
         try:
-            if saved:
-                asset = presets.favorite_asset(path, key, "routes")
-                raw = asset.read_bytes()
-                name = asset.stem.rsplit(" - ", 1)[0]
-            else:
-                src = self._source
-                if not src or src.path != path:
-                    raise TransferError("来源工程已切换，请重试。")
-                raw, name = presets.prepared(src).materialize(key)
-            options = {"file_types": ("FL Studio 工程 (*.flp)",)}
-            if not merge:
-                options["save_filename"] = export.safe_name(name, "Mixer") + " (routes).flp"
-            result = self._window.create_file_dialog(
-                webview.OPEN_DIALOG if merge else webview.SAVE_DIALOG, allow_multiple=False, **options)
-            if not result:
+            raw, name = self._route_asset(path, key, saved)
+            filename = "" if merge else export.safe_name(name, "Mixer") + " (routes).flp"
+            chosen = self._choose_flp(filename=filename, title="选择要追加路由的目标工程，将另存副本。" if merge
+                                      else "保存已接好线的独立 FL Studio 工程。")
+            if not chosen:
                 return {"ok": False, "cancelled": True}
-            chosen = Path(result[0] if isinstance(result, (list, tuple)) else result)
             if merge:
+                if chosen.suffix.lower() != ".flp":
+                    raise TransferError("请选择 .flp 格式的目标工程。")
                 out, mapping = routing.apply(raw, chosen)
                 count = len(mapping)
                 first = min(mapping.values())
@@ -406,9 +423,92 @@ class Api:
                 count = routing.Graph(flp.Project.parse(raw)).count - 2
                 first = 1
                 out = write_new(chosen, raw)
-            return {"ok": True, "path": str(out), "count": count, "first": first}
-        except (OSError, FLPError, ValueError) as exc:
+            return self._project_result(out, count=count, first=first)
+        except (OSError, FLPError, ValueError, RuntimeError) as exc:
             return {"ok": False, "error": str(exc)}
+
+    def _project_result(self, out: Path, **details) -> dict:
+        result = {"ok": True, "path": str(out), **details}
+        if sys.platform == "darwin":
+            # Show the actual output. Loading it into FL is a separate, explicit user action.
+            from . import macos
+            try:
+                macos.reveal(out)
+            except OSError:
+                pass
+        return result
+
+    def link_target(self, clear: bool = False) -> dict:
+        """Explicitly select a saved Mac project for full Pattern drag. Never persist this choice."""
+        if sys.platform != "darwin":
+            return {"ok": False, "error": "此选项仅用于 Mac 拖放。"}
+        if clear:
+            self._mac_link = ""
+            return {"ok": True}
+        try:
+            from .macos_drag import project_dialog
+            chosen = project_dialog(self._window, allow_zip=True, title="先在 FL 按 ⌘S，再选择刚保存的目标工程。")
+            if not chosen:
+                return {"ok": False, "cancelled": True}
+            target = mac_transfer.saved_target(str(chosen))
+            mac_transfer.check_link(target)
+            self._mac_link = target.path
+            return {"ok": True, "name": target.name}
+        except (live.LiveError, OSError, FLPError, ValueError, RuntimeError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def _drag_target(self, path: str) -> live.Target:
+        if self._mac_link:
+            if self._mac_link != path:
+                raise TransferError("关联工程已切换，请重新拖动。")
+            target = mac_transfer.saved_target(path)
+            mac_transfer.check_link(target)
+        else:
+            target = live.find_target(known=self._known())
+            if target.path != path or live.macos.document_path(target.pid) != path:
+                raise TransferError("FL 当前工程已切换，请重新关联目标工程。")
+            live.check_send_target(target)
+        if self._mac_used.get(path) == target.stamp:
+            raise TransferError("上次拖放后，请先在 FL 按 ⌘S 保存目标工程，再拖入带音源的 Pattern。")
+        return target
+
+    def drag_asset(self, path: str, key: str, target_path: str = "", alternate: bool = False,
+                   saved: bool = False) -> dict:
+        """Native file drag only. Never follow the pointer, send a shortcut or open a project."""
+        host = getattr(self._window, "_fl_drag", None) if sys.platform == "darwin" else None
+        if host is None:
+            return {"ok": False, "error": "macOS 拖放尚未就绪。"}
+        if not self._insert_lock.acquire(blocking=False):
+            return {"ok": False, "error": "请先结束上一次拖放。"}
+        try:
+            press, src = host.press, self._source
+            target = None
+            if key.startswith(("r", "b")):
+                raw, label = self._route_asset(path, key, saved)
+                filename = export.safe_name(label, "Mixer") + " (routes).flp"
+                file = export._write_drag_file(path, filename, raw)
+            else:
+                if saved or src is None or src.path != path:
+                    raise TransferError("来源工程已切换，请重试。")
+                if key.startswith("p") and target_path and not alternate:
+                    target = self._drag_target(target_path)
+                file = mac_transfer.clip_file(src, key, target, alternate)
+            if (not saved and src is not self._source) or not host.drag(file, press):
+                return {"ok": False, "cancelled": True}
+            if target:
+                self._mac_used[target.path] = target.stamp
+            elif file.suffix.lower() != ".flp" and target_path and target_path == self._mac_link:
+                # A channel drop might append or replace a channel. Only a save can settle that.
+                try:
+                    self._mac_used[target_path] = live._file_stamp(target_path)
+                except OSError:
+                    pass
+            return {"ok": True, "files": [file.name], "native": True,
+                    "notesOnly": file.suffix.lower() in (".fsc", ".mid")}
+        except Exception as exc:
+            return {"ok": False, "error": f"拖放未完成。{exc}"}
+        finally:
+            self._insert_lock.release()
 
     # -------------------------------------------------------------------- sending
     @staticmethod
@@ -416,13 +516,26 @@ class Api:
         return key.startswith("p")
 
     def target(self) -> dict:
+        if sys.platform == "darwin" and self._mac_link:
+            path = self._mac_link
+            try:
+                needs_save = self._mac_used.get(path) == live._file_stamp(path)
+                return {"running": bool(live.fl_running()), "target": None,
+                        "patternPath": path, "linked": True, "needsSave": needs_save}
+            except OSError:
+                return {"running": False, "target": None, "linked": True, "patternPath": path,
+                        "error": "目标文件已移动，请重新关联。"}
         try:
             target = live.find_target(known=self._known())
         except live.TargetUnknown as exc:
             return {"running": True, "target": None, "error": str(exc), "needPath": exc.name or ""}
         except live.LiveError as exc:
             return {"running": bool(live.fl_running()), "target": None, "error": str(exc)}
-        return {"running": True, "target": {"name": target.name, "channels": target.channels,
+        extra = {}
+        if sys.platform == "darwin" and live.macos.document_path(target.pid) == target.path:
+            extra = {"patternPath": target.path, "needsSave": bool(target.unsure or
+                     self._mac_used.get(target.path) == target.stamp)}
+        return {"running": True, **extra, "target": {"name": target.name, "channels": target.channels,
                                             "nextChannel": target.next_channel,
                                             "nextPattern": target.next_pattern,
                                             "pid": target.pid}}
@@ -440,7 +553,22 @@ class Api:
         # has to come from the file on disk: saving FL first is the only way to know it.
         wants_pattern = any(self._is_pattern(k) for k in keys)
         try:
+            if sys.platform == "darwin":
+                if not wants_pattern and not save_first:
+                    # A channel preset carries no destination indices. Unsaved and unnamed FL
+                    # documents can receive it, and no Accessibility access is needed.
+                    files = []
+                    for file, _, _ in self._source.send_plan(keys):
+                        live.send(file, wait=True)
+                        files.append(file.name)
+                    if self._mac_link:
+                        self._mac_used[self._mac_link] = live._file_stamp(self._mac_link)
+                    return {"ok": True, "files": files}
+                if not live.macos.accessibility(prompt=True):
+                    raise live.LiveError("自动保存需要辅助功能权限。也可在 FL 按 ⌘S，点「关联目标」后拖入 Pattern。")
             if wants_pattern and not save_first:
+                if sys.platform == "darwin" and self._mac_link:
+                    mac_transfer.check_link(mac_transfer.saved_target(self._mac_link))
                 target = live.find_target(known=self._known(), save=True)
             else:
                 target = live.find_target(known=self._known(), save=save_first)
@@ -451,14 +579,18 @@ class Api:
             lines = []
             for path, channels, patterns in plan:
                 live.record_send_log(f"准备交给 FL = {path.name}（{channels} 个通道，{patterns} 个 Pattern）")
-                live.send(path, wait=True)
+                if sys.platform == "darwin" and patterns:
+                    live.send(path, wait=True, pattern_target=target)
+                    self._mac_used[target.path] = target.stamp
+                else:
+                    live.send(path, wait=True)
                 target.sent(channels, patterns)
                 lines.append(path.name)
             return {"ok": True, "files": lines, "channels": target.channels,
                     "nextChannel": target.next_channel, "nextPattern": target.next_pattern}
         except live.TargetUnknown as exc:
             return {"ok": False, "error": str(exc), "needPath": exc.name or ""}
-        except (TransferError, live.LiveError, OSError) as exc:
+        except (FLPError, live.LiveError, OSError, RuntimeError) as exc:
             return {"ok": False, "error": str(exc)}
 
     # ---------------------------------------------------------------- dragging onto FL
@@ -490,6 +622,8 @@ class Api:
         """Watch a channel or pattern gesture for a release over FL."""
         if self._source is None:
             return {"ok": False, "error": "先选一个工程"}
+        if sys.platform == "darwin":
+            return {"ok": False, "error": "Mac 素材请使用系统文件拖放。"}
         if key.startswith("i"):
             return {"ok": False, "error": "混音台预设需要使用系统文件拖放。"}
         self._drag_cancel()
@@ -585,19 +719,17 @@ class Api:
         if self._source is None:
             return {"ok": False, "error": "先选一个工程"}
         try:
-            import webview
-
-            chosen = self._window.create_file_dialog(
-                webview.OPEN_DIALOG, directory=str(Path(self._source.path).parent),
-                allow_multiple=False, file_types=("FL Studio 工程 (*.flp)", "所有文件 (*.*)"))
-            if not chosen:
-                return {"ok": False, "error": "没有选择工程"}
-            destination = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
-            out, report = self._source.merge_into(str(destination), keys, midi_only=midi_only)
-            return {"ok": True, "path": str(out), "channels": len(report.channels),
-                    "patterns": len(report.patterns),
-                    "missing": list(report.missing_samples)}
-        except (TransferError, OSError) as exc:
+            source = self._source
+            destination = self._choose_flp(directory=str(Path(source.path).parent),
+                                           title="选择要加入素材的目标工程，将另存副本。")
+            if not destination:
+                return {"ok": False, "cancelled": True}
+            if source is not self._source:
+                raise TransferError("来源工程已切换，请重试。")
+            out, report = source.merge_into(str(destination), keys, midi_only=midi_only)
+            return self._project_result(out, channels=len(report.channels), patterns=len(report.patterns),
+                                        missing=list(report.missing_samples))
+        except (FLPError, OSError, RuntimeError, ValueError) as exc:
             return {"ok": False, "error": str(exc)}
 
     # ------------------------------------------------------------------ the window
@@ -701,7 +833,8 @@ def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: boo
     return {"key": clip.key, "kind": clip.kind, "name": clip.name, "detail": clip.detail,
             "color": list(clip.color) if clip.color else None, "enabled": clip.enabled,
             "whyNot": clip.why_not, "notes": flat, "length": clip.length, "automation": automation,
-            "sample": clip.sample, "sampleName": clip.sample_name, "starred": starred}
+            "sample": clip.sample, "sampleName": clip.sample_name, "starred": starred,
+            "noteChannels": len(clip.channels)}
 
 
 def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, str]:
@@ -722,7 +855,8 @@ def _enable_file_drop(window) -> None:
         files = event.get("dataTransfer", {}).get("files", [])
         if len(files) == 1:
             path = files[0].get("pywebviewFullPath", "")
-            if path and Path(path).suffix.lower() in {".flp", ".zip"}:
+            if (path and Path(path).suffix.lower() in {".flp", ".zip"} and
+                    not (export._session_root and Path(path).is_relative_to(export._session_root))):
                 window.run_js("window.dispatchEvent(new CustomEvent('project-drop', "
                               "{detail: " + json.dumps(path) + "}))")
 

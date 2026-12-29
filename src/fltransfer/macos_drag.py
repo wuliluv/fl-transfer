@@ -1,4 +1,4 @@
-"""File promises are unnecessary here. Give AppKit a real, complete .fst file URL."""
+"""AppKit receives complete files, including presets, scores and standalone routing projects."""
 from __future__ import annotations
 
 import threading
@@ -101,6 +101,65 @@ class DragHost:
         if error is not None:
             raise error
         return result
+
+
+def project_panel(*, saving: bool, filename: str = "", allow_zip: bool = False):
+    """Create a Cocoa panel on the main thread. Read modern file URLs rather than legacy names."""
+    from UniformTypeIdentifiers import UTType
+
+    if saving:
+        panel = kit.NSSavePanel.savePanel()
+        panel.setNameFieldStringValue_(filename)
+        panel.setCanCreateDirectories_(True)
+        panel.setExtensionHidden_(False)
+    else:
+        panel = kit.NSOpenPanel.openPanel()
+        panel.setCanChooseDirectories_(False)
+        panel.setCanChooseFiles_(True)
+        panel.setAllowsMultipleSelection_(False)
+    extensions = ("flp", "zip") if allow_zip and not saving else ("flp",)
+    types = [UTType.typeWithFilenameExtension_(ext) for ext in extensions]
+    if all(types):
+        panel.setAllowedContentTypes_(types)
+    return panel
+
+
+def project_dialog(window, *, filename: str = "", allow_zip: bool = False, title: str = "") -> Path | None:
+    """Run as a sheet on the real app window. Always wake the bridge if Cocoa raises."""
+    done = threading.Event()
+    result = None
+    error = None
+
+    def show():
+        nonlocal error
+        try:
+            panel = project_panel(saving=bool(filename), filename=filename, allow_zip=allow_zip)
+            if title:
+                panel.setMessage_(title)
+
+            def completed(response):
+                nonlocal result, error
+                try:
+                    if response == kit.NSModalResponseOK:
+                        url = panel.URL()
+                        if not url or not url.isFileURL():
+                            raise ValueError("请选择已下载到本机的工程文件。")
+                        result = Path(str(url.path()))
+                except Exception as exc:
+                    error = exc
+                finally:
+                    done.set()
+
+            panel.beginSheetModalForWindow_completionHandler_(window.native, completed)
+        except Exception as exc:
+            error = exc
+            done.set()
+
+    AppHelper.callAfter(show)
+    done.wait()
+    if error is not None:
+        raise RuntimeError(f"无法选择工程文件。{error}") from error
+    return result
 
 
 def install(window):

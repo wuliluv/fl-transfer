@@ -68,6 +68,119 @@ def inspect_native(window, preset: Path, screenshot: Path) -> dict:
     return state
 
 
+def exercise_routes(api, window, root: Path, fixture: Path, info: dict):
+    """Click both real WKWebView actions, cancel native sheets, then test chosen file paths."""
+    from PyObjCTools import AppHelper
+    from fltransfer import macos_drag
+
+    def wait_for(test, message):
+        for _ in range(100):
+            if test():
+                return
+            time.sleep(.1)
+        raise RuntimeError(message + " · " + str(window.evaluate_js("document.querySelector('footer')?.innerText")))
+
+    def click(index):
+        selector = f".route-actions button:nth-child({index})"
+        wait_for(lambda: window.evaluate_js(f"!!document.querySelector('{selector}:enabled')"), "按钮不可用")
+        window.run_js(f"document.querySelector('{selector}').click()")
+
+    original_panel = macos_drag.project_panel
+    original_dialog = macos_drag.project_dialog
+    original_reveal = macos.reveal
+    original_drag = window._fl_drag.drag
+    panels, selected, revealed = [], [], []
+    files = []
+
+    def auto_cancel(**kwargs):
+        panel = original_panel(**kwargs)
+        def dismiss():
+            try:
+                panels.append((kwargs["saving"], bool(panel.isVisible() and panel.sheetParent() == window.native)))
+            finally:
+                panel.cancel_(None)
+        AppHelper.callLater(.6, dismiss)
+        return panel
+
+    def choose(_window, **kwargs):
+        selected.append(bool(kwargs.get("filename")))
+        return root / "路由 工程.flp" if kwargs.get("filename") else fixture
+
+    def collect(file, _press):
+        files.append(file)
+        return True
+
+    try:
+        macos_drag.project_panel = auto_cancel
+        for index in (1, 2):
+            click(index)
+            wait_for(lambda: len(panels) == index, "没有显示文件选择窗口")
+        info["sheets"] = panels
+        info["native_panels"] = panels == [(True, True), (False, True)]
+        macos_drag.project_dialog = choose
+        macos.reveal = revealed.append
+        original = fixture.read_bytes()
+        for index in (1, 2):
+            click(index)
+            wait_for(lambda: len(revealed) == index, "没有生成路由工程")
+        standalone, merged = [routing.Graph(flp.Project.load(file)) for file in revealed]
+        base = routing.Graph(flp.Project.load(fixture)).current
+        info["route_buttons"] = (selected == [True, False] and fixture.read_bytes() == original
+                                 and standalone.edges[1] == {2: 0, 3: None}
+                                 and merged.edges[base] == {base + 1: 0, base + 2: None})
+        window._fl_drag.drag = collect
+        src = api._source
+        for key in ("c0", "p1", "p2", "b1"):
+            if not api.drag_asset(src.path, key)["ok"]:
+                raise RuntimeError("Mac drag did not prepare " + key)
+        api._mac_link = str(fixture)
+        preset = api.drag_asset(src.path, "p2", str(fixture))
+        if not preset["ok"]:
+            raise RuntimeError(str(preset))
+        info["drag_types"] = [file.suffix for file in files]
+        info["asset_drags"] = (info["drag_types"] == [".fst", ".fsc", ".mid", ".flp", ".fst"]
+                               and flp.Project.load(files[0]).format == 32
+                               and flp.Project.load(files[1]).format == 16
+                               and files[2].read_bytes().startswith(b"MThd")
+                               and routing.Graph(flp.Project.load(files[3])).edges[1] == {2: 0, 3: None}
+                               and flp.Project.load(files[4]).format == 32)
+        info["drag_url_count"] = check_file_urls(files)
+    finally:
+        window._fl_drag.drag = original_drag
+        macos_drag.project_panel = original_panel
+        macos_drag.project_dialog = original_dialog
+        macos.reveal = original_reveal
+
+
+def check_file_urls(paths: list[Path]) -> int:
+    import AppKit as kit
+    from Foundation import NSURL
+    from PyObjCTools import AppHelper
+    from fltransfer import macos_drag
+
+    verified = []
+    done = threading.Event()
+
+    def check():
+        board = kit.NSPasteboard.pasteboardWithUniqueName()
+        try:
+            for path in paths:
+                item = macos_drag.file_item(path, kit.NSMakePoint(20, 20))
+                board.clearContents()
+                board.writeObjects_([item.item()])
+                urls = board.readObjectsForClasses_options_([NSURL], {kit.NSPasteboardURLReadingFileURLsOnlyKey: True})
+                if len(urls) == 1 and Path(urls[0].path()).samefile(path):
+                    verified.append(path)
+        finally:
+            board.releaseGlobally()
+            done.set()
+
+    AppHelper.callAfter(check)
+    if not done.wait(12) or verified != paths:
+        raise RuntimeError("AppKit did not retain all file URLs")
+    return len(verified)
+
+
 def selftest(report: Path, project: Path) -> int:
     info = {"version": __version__, "arch": platform.machine(), "ok": False,
             "frozen": bool(getattr(sys, "frozen", False))}
@@ -133,7 +246,9 @@ def selftest(report: Path, project: Path) -> int:
                     break
                 time.sleep(.1)
             info["route_rows"] = window.evaluate_js("document.querySelectorAll('.route-line').length")
-            checks = ("frozen", "mac", "bridge", "icon", "wallpaper", "native_drag", "native_controls",
+            exercise_routes(api, window, Path(profile.name), fixture_copy, info)
+            checks = ("native_panels", "route_buttons", "asset_drags", "drag_url_count",
+                      "frozen", "mac", "bridge", "icon", "wallpaper", "native_drag", "native_controls",
                       "file_url", "no_press_cancelled", "screenshot", "cards", "inserts", "slots",
                       "routing", "route_groups", "route_rows", "favorite_cancelled")
             info["ok"] = bool(all(info.get(k) for k in checks) and info["name"] == project.name

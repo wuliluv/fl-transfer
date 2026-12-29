@@ -521,6 +521,23 @@ class Transfer:
         return write_new(path, self.dst.dump())
 
 
+def _publish_mac(tmp: Path, path: Path) -> None:
+    """Publish with Darwin RENAME_EXCL, including on volumes without hard links."""
+    import ctypes
+    import errno
+
+    rename = ctypes.CDLL(None, use_errno=True).renamex_np
+    rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(os.fsencode(tmp), os.fsencode(path), 0x00000004) == 0:
+        return
+    code = ctypes.get_errno()
+    if code in (errno.ENOTSUP, errno.ENOSYS, errno.EINVAL):
+        os.link(tmp, path)
+        return
+    raise OSError(code, os.strerror(code), str(path))
+
+
 def write_new(path: Path, data: bytes) -> Path:
     """Publish a fully written project, refusing to replace an existing file."""
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".fltransfer-") as stage:
@@ -532,6 +549,8 @@ def write_new(path: Path, data: bytes) -> Path:
         try:
             if os.name == "nt":
                 tmp.rename(path)     # Windows rename fails if another save claimed the name.
+            elif sys.platform == "darwin" and os.uname().sysname == "Darwin":
+                _publish_mac(tmp, path)
             else:
                 os.link(tmp, path)   # Publish the complete file without replacing an existing name.
         except FileExistsError as exc:

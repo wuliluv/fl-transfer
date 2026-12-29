@@ -38,7 +38,7 @@ class Prepared:
         try:
             graph = routing.Graph(p)
         except (flp.FLPError, struct.error) as exc:
-            self.warning = str(exc) or "无法读取跨轨连线。"
+            self.warning = f"FL {p.version} · {len(source.mixer)} 条轨道 · 路由读取失败。{exc}"
             return  # single-strip dragging can still use the legacy reader
         self.graph = graph
         for i, track in enumerate(graph.blocks):

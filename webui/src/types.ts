@@ -18,6 +18,7 @@ export interface ClipView {
   enabled: boolean;
   whyNot: string;
   notes: number[];
+  noteChannels?: number;
   length: number;
   automation: boolean;
   sample: string;
@@ -95,6 +96,8 @@ export interface SendResult {
   /** Set when FL holds a project we cannot find on disk: its file name, for the picker. */
   needPath?: string;
   files?: string[];
+  native?: boolean;
+  notesOnly?: boolean;
   path?: string;
   channels?: number;
   patterns?: number;

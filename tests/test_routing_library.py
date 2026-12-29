@@ -163,9 +163,9 @@ class LibraryTest(unittest.TestCase):
             self.assertTrue(api.drag_favorite(str(self.path), "i1")["ok"])
             self.assertEqual(flp.Project.load(drag.call_args.args[1]).format, 64)
         out = self.root / "group.flp"
-        api._window.create_file_dialog.return_value = str(out)
-        self.assertTrue(api.use_routes(str(self.path), "r1", True, False)["ok"])
-        self.assertFalse(api.use_routes(str(self.path), "r1", True, False)["ok"])
+        with patch.object(api, "_choose_flp", return_value=out):
+            self.assertTrue(api.use_routes(str(self.path), "r1", True, False)["ok"])
+            self.assertFalse(api.use_routes(str(self.path), "r1", True, False)["ok"])
         self.assertEqual(routing.Graph(flp.Project.load(out)).edges[1], {0: 0, 2: 4040})
         for key in ("p1", "c0"):
             result = api.open_favorite(str(self.path), key)
@@ -179,7 +179,7 @@ class LibraryTest(unittest.TestCase):
         with ZipFile(zipped, "w") as archive:
             archive.write(self.path, self.path.name)
         self.assertTrue(self.api.open(str(zipped))["routes"])
-        self.api._window.create_file_dialog.return_value = [str(self.path)]
+        self.api._choose_flp = Mock(return_value=self.path)
         original = self.path.read_bytes()
         for i in range(2):
             result = self.api.use_routes(str(zipped), "r1", False, True)

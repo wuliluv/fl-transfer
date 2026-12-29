@@ -65,9 +65,9 @@ class Graph:
         records = list(PARAM.iter_unpack(data))
         offsets = [i for i, (_, kind, address, _) in enumerate(records)
                    if kind == SLOT_ENABLED and not address % STRIDE]
-        if len(offsets) != self.count or offsets[0] != 1:
+        if len(offsets) != self.count or not offsets[0]:
             raise TransferError("无法确认混音台参数边界，请在 FL 中重新保存。")
-        self.base = records[1][2]
+        self.base = records[offsets[0]][2]
         offsets.append(len(records))
         self.params = [records[a:b] for a, b in zip(offsets, offsets[1:])]
         self.edges: list[dict[int, int | None]] = []
@@ -82,14 +82,23 @@ class Graph:
             if any(target >= self.current or target == n for target in active):
                 raise TransferError(f"轨道 {n} 的发送目标无效。")
             levels = {}
-            for _, kind, _, value in params[LOCAL:]:
+            local, sends = [], []
+            # Identify sends by parameter id even if FL interleaves a knob with the local rows.
+            # Preserve the on-disk order of all fader, EQ, pan and slot parameters.
+            for row in params:
+                _, kind, _, value = row
                 # FL 20–24: 0x1f40 + destination. Expandable mixers use 0x2000 + destination.
                 if OLD_SEND <= kind <= OLD_SEND + 126:
                     levels[kind - OLD_SEND] = value
                 elif SEND <= kind <= SEND + CAPACITY:
                     levels[kind - SEND] = value
                 else:
-                    raise TransferError(f"轨道 {n} 包含无法识别的发送参数。")
+                    local.append(row)
+                    continue
+                sends.append(row)
+            if len(local) != LOCAL:
+                raise TransferError(f"轨道 {n} 的参数布局未识别。请在 FL 中另存一份 .flp 后重新打开。")
+            self.params[n] = local + sends
             # A missing knob means FL's default. Explicit zero is an active sidechain.
             self.edges.append({target: levels.get(target) for target in sorted(active)})
 

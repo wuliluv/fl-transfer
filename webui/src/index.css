@@ -269,7 +269,26 @@ aside.glass { background:#04194068 }
 .route-lines .link { color:#bbdeff; font-size:12px; padding:8px 0 3px }
 .route-actions { gap:9px }
 .route-actions button { flex:1; min-width:0; height:35px; padding-inline:8px }
-.route-warning { margin:6px 0 14px; color:#ffd198 }
+.route-warning { margin:6px 0 14px; color:#ffd198; line-height:1.6; user-select:text }
+.route-focus,.target-link,.target-link > button { display:flex; align-items:center; gap:7px; min-width:0 }
+.route-focus { justify-content:space-between; margin:0 4px 14px; color:var(--dim) }
+.route-focus button { flex:none }
+.target-link { background:#d3ebff16; border:1px solid #caeaff32; border-radius:19px; padding:0 10px; margin:0 8px 0 2px; max-width:230px }
+.target-link .link { min-height:30px; font-size:12px; white-space:nowrap }
+.target-link .icon-btn { width:22px; height:24px }
+.route-file { font-size:12px; color:#c9e7ff; justify-content:center; border:1px dashed #dbedff52;
+  border-radius:13px; min-height:32px; cursor:grab }
+.route-file:hover { background:#c3eaff18; color:white }
+.route-file:active,.native-pulling { cursor:grabbing }
+.clip-foot > span:first-child { flex:none }
+@media (max-width:850px) {
+  .target-link { max-width:153px }
+  .titlebar:has(.target-link) .connection { font-size:0; gap:0; margin-inline:7px }
+  .tools .segments:not(.fav-filters) { flex:none }
+}
+@media (max-width:755px) {
+  .content-head:has(.send) .clear { font-size:0; gap:0 }
+}
 .fav-filters button { padding:0 12px }
 .fav-body { min-width:0; flex:1; justify-content:flex-start; text-align:left }
 .fav-body.draggable { cursor:grab }

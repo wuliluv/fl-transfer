@@ -31,8 +31,10 @@ export interface Bridge {
   unstar(path: string, key: string): Promise<boolean>;
   open_favorite(path: string, key: string): Promise<OpenedProject | { ok: false; error?: string }>;
   drag_favorite(path: string, key: string): Promise<SendResult>;
+  drag_asset(path: string, key: string, targetPath: string, alternate: boolean, saved: boolean): Promise<SendResult>;
+  link_target(clear: boolean): Promise<SendResult & { name?: string }>;
   use_routes(path: string, key: string, saved: boolean, merge: boolean): Promise<SendResult & { count?: number; first?: number }>;
-  target(): Promise<{ running: boolean; needPath?: string; error?: string; target: null | { name: string; channels: number; nextChannel: number; nextPattern: number; pid: number } }>;
+  target(): Promise<{ patternPath?: string; linked?: boolean; needsSave?: boolean; running: boolean; needPath?: string; error?: string; target: null | { name: string; channels: number; nextChannel: number; nextPattern: number; pid: number } }>;
   send(keys: string[], midiOnly?: boolean, saveFirst?: boolean): Promise<SendResult>;
   merge(keys: string[], midiOnly?: boolean): Promise<SendResult>;
   drag_begin(key: string): Promise<SendResult>;
@@ -105,6 +107,8 @@ const fakeBridge: Bridge = {
   async star() { return true; },
   async unstar() { return true; },
   async open_favorite() { return fakeProject; },
+  async drag_asset() { return { ok: false, cancelled: true }; },
+  async link_target() { return { ok: false, cancelled: true }; },
   async drag_favorite() { return { ok: false, cancelled: true }; },
   async use_routes() { return { ok: false, cancelled: true }; },
   async target() { return { running: true, target: { name: "demo.flp", channels: 27, nextChannel: 27, nextPattern: 12, pid: 1 } }; },

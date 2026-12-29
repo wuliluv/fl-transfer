@@ -76,7 +76,40 @@ export const InsertCard = memo(function InsertCard({ item, api, source, disabled
   </Glass>;
 });
 
-/** Channel and Pattern drags still use the receiving project's channel count. */
+// On Mac, start AppKit while the original press is still held. A click only selects.
+function useNativeDrag(drag: (alternate: boolean) => Promise<SendResult>, report: Drop) {
+  const press = useRef<{ id: number; x: number; y: number; alternate: boolean } | null>(null);
+  const moved = useRef(false);
+  const busy = useRef(false);
+  return {
+    moved,
+    bind: {
+      onPointerDown(e: ReactPointerEvent<HTMLElement>) {
+        if (e.button !== 0 || !e.isPrimary || e.pointerType === "touch" || busy.current) return;
+        moved.current = false;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, alternate: e.altKey };
+      },
+      onPointerMove(e: ReactPointerEvent<HTMLElement>) {
+        const first = press.current;
+        if (!first || first.id !== e.pointerId || !(e.buttons & 1)) return;
+        if (Math.hypot(e.clientX - first.x, e.clientY - first.y) < 5) return;
+        moved.current = busy.current = true;
+        press.current = null;
+        e.currentTarget.releasePointerCapture(first.id);
+        const element = e.currentTarget;
+        element.classList.add("native-pulling");
+        drag(first.alternate).catch(failed).then(report).finally(() => {
+          element.classList.remove("native-pulling");
+          busy.current = false;
+        });
+      },
+      onLostPointerCapture() { press.current = null; },
+    },
+  };
+}
+
+/** Windows uses its existing targeted handoff. */
 function useClipDrag(api: Bridge, clip: ClipView, color: string, report: Drop, preview: (p: Preview | null) => void) {
   const cleanup = useRef<(() => void) | null>(null);
   const moved = useRef(false);
@@ -172,7 +205,8 @@ const Figure = memo(function Figure({ clip, api, color }: { clip: ClipView; api:
   </div>;
 });
 
-export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, select, star, report, preview }: {
+export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, select, star, report, preview, source, macTarget }: {
+  source: string; macTarget?: string;
   clip: ClipView; api: Bridge; selected: boolean; disabled: boolean;
   select: (key: string, multiple: boolean) => void; star: (key: string) => void; report: Drop; preview: (p: Preview | null) => void;
 }) {
@@ -180,15 +214,20 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
   const isAudio = clip.kind === "audio";
   const color = tint(clip.color, isPattern ? parseInt(clip.key.slice(1)) || 0 : isAudio ? 4 : clip.automation ? 3 : 2);
   const drag = useClipDrag(api, clip, color, report, preview);
+  const native = useNativeDrag(alt => api.drag_asset(source, clip.key, macTarget || "",
+    alt && (isPattern || isAudio), false), report);
+  const useMac = macTarget !== undefined;
+  const format = macTarget ? "带音源 .fst" : (clip.noteChannels || 0) > 1 ? "音符 .mid" : "音符 .fsc";
   const icon = isPattern ? "notes" : isAudio ? "wave" : clip.automation ? "automation" : "plugin";
   const detail = clip.sampleName || clip.detail;
-  const label = isPattern ? "Pattern" : isAudio ? clip.detail : clip.automation ? "自动化" : "通道";
+  const label = isPattern ? (useMac ? format : "Pattern") : isAudio ? clip.detail : clip.automation ? "自动化" : "通道";
   return <Glass as="article" radius={23} scale={36} bevelDepth={13} aberration={3} frost={3} tint={0.055}
       className={"clip" + (selected ? " selected" : "") + (!clip.enabled ? " muted" : "")}
       data-key={clip.key} style={style(color)}>
     <button className="clip-select" aria-pressed={selected} disabled={disabled || !clip.enabled}
       title={clip.enabled ? clip.name + " · " + detail : clip.whyNot}
-      onPointerDown={drag.down} onClick={e => { if (!e.detail || !drag.moved.current) select(clip.key, e.ctrlKey || e.shiftKey || e.metaKey); }}>
+      {...(useMac ? native.bind : { onPointerDown: drag.down })}
+      onClick={e => { if (!e.detail || !(useMac ? native : drag).moved.current) select(clip.key, e.ctrlKey || e.shiftKey || e.metaKey); }}>
       <div className="clip-head">
         <Icon name={icon} size={16}/><span className="ellipsis">{clip.name}</span>
       </div>
@@ -206,10 +245,12 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
 export type UseGroup = (path: string, key: string, saved: boolean, merge: boolean) => void;
 const kindLabel: Record<string, string> = { mixer: "混音台", routes: "路由组合", pattern: "Pattern", channel: "通道" };
 
-export function RouteCard({ group, source, disabled, star, useGroup, whole }: {
+export function RouteCard({ group, source, disabled, star, useGroup, whole, macApi, report }: {
+  macApi?: Bridge; report: Drop;
   whole?: () => void; group: RouteGroup; source: string; disabled: boolean; star: (key: string) => void; useGroup: UseGroup;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const native = useNativeDrag(() => macApi!.drag_asset(source, group.key, "", false, false), report);
   const labels = new Map(group.numbers.map((n, i) => [n, group.tracks[i]]));
   const links = group.links.filter(([, dest]) => dest !== 0);
   const sidechains = links.filter(([, , level]) => level === 0).length;
@@ -235,6 +276,10 @@ export function RouteCard({ group, source, disabled, star, useGroup, whole }: {
       {links.length > 4 && <button className="link" onClick={() => setExpanded(v => !v)}>
         {expanded ? "收起连线" : "查看其余 " + (links.length - 4) + " 条连线"}</button>}
     </div>
+    {macApi && <button className="route-file" disabled={disabled} {...native.bind}
+      title="按住拖到 Finder，生成独立工程。要加入现有工程，请用下方的合并按钮。"
+      onClick={e => { if (!e.detail || !native.moved.current) useGroup(source, group.key, false, false); }}>
+      <Icon name="export" size={15}/>拖到 Finder 保存为 .flp</button>}
     <div className="route-actions">
       <button className="secondary" disabled={disabled} title="保存只包含这组路由的 .flp"
         onClick={() => useGroup(source, group.key, false, false)}><Icon name="plus" size={16}/>新建工程</button>

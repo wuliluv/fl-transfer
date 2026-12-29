@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib
 import os
 import plistlib
+import re
 import subprocess
 from pathlib import Path
 
@@ -134,6 +135,17 @@ def document_path(pid: int) -> str | None:
     return _document_path(_window(pid)) if accessibility() else None
 
 
+def _project_title(title: str) -> str:
+    # A localized window can use an em dash, reverse the app and document names
+    # or add a document-edited marker. Keep full paths and dashes within file names.
+    name = re.sub(r"^FL Studio(?:\s+\d+(?:\.\d+)*)?\s*[-–—:]\s*", "", title.strip(), flags=re.I)
+    name = re.sub(r"\s*[-–—]\s*FL Studio(?:\s.*)?$", "", name, flags=re.I)
+    name = name.strip(" *•")
+    if name.lower().endswith((".flp", ".zip")):
+        return f"{name} - FL Studio"
+    return title
+
+
 def fl_windows() -> list[tuple[int, int, str]]:
     # FL has one main document per process. Detached plugin windows are not targets.
     trusted = accessibility()
@@ -145,7 +157,7 @@ def fl_windows() -> list[tuple[int, int, str]]:
             title = f"{Path(document).name} - FL Studio"
         else:
             title = (_attribute(window, "AXTitle") if window is not None else None) or Path(path).stem
-        result.append((pid, pid, str(title)))
+        result.append((pid, pid, _project_title(str(title))))
     return result
 
 
