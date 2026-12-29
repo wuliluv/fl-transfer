@@ -103,7 +103,7 @@ const fakeBridge: Bridge = {
   async send(keys) { return { ok: true, files: keys.map((k) => `${k}.fst`) }; },
   async merge() { return { ok: true, path: "C:/fake/out.flp", channels: 3, patterns: 2, missing: [] }; },
   async drag_begin(key) { return { ok: true, files: [`${key}.fst`] }; },
-  async drag_insert() { return { ok: false, error: "请在 Windows 桌面窗口中拖出预设。" }; },
+  async drag_insert() { return { ok: false, error: "请在 FL Transfer 桌面窗口中拖出预设。" }; },
   async export_inserts() { return { ok: true, folder: "/tmp/mixer", count: 3, failures: [] }; },
   async reveal() { return { ok: true }; },
   async reveal_insert(number: number) { return { ok: true, name: `insert-${number}.fst` }; },

@@ -73,6 +73,7 @@ def find_fl(pid: int | None, remembered) -> str | None:
         return next(iter(running.values()))
     if is_fl_app(remembered):
         return remembered
+    NSWorkspace = _pyobjc("AppKit", "NSWorkspace")[0]
     url = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_(FL_BUNDLE_ID)
     if url and is_fl_app(url.path()):
         return str(url.path())
@@ -146,6 +147,23 @@ def fl_windows() -> list[tuple[int, int, str]]:
             title = (_attribute(window, "AXTitle") if window is not None else None) or Path(path).stem
         result.append((pid, pid, str(title)))
     return result
+
+
+def follow_pointer(stop, threshold: int):
+    """Observe an existing press without stealing focus or synthesizing mouse events."""
+    event = _pyobjc("AppKit", "NSEvent")[0]
+    start = event.mouseLocation()
+    if not event.pressedMouseButtons() & 1:
+        return None, False
+    travelled = False
+    while not stop.wait(0.02):
+        point = event.mouseLocation()
+        travelled |= abs(point.x - start.x) + abs(point.y - start.y) > threshold
+        if not event.pressedMouseButtons() & 1:
+            if not travelled:
+                return None, False
+            return (round(point.x), round(point.y)), bool(pointer_fl_pid())
+    return None, False
 
 
 def pointer_fl_pid() -> int | None:

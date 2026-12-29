@@ -7,6 +7,7 @@
   position: relative;
   isolation: isolate;
   border-radius: var(--glass-radius);
+  -webkit-backdrop-filter: blur(var(--glass-frost, 2px)) saturate(1.2);
   backdrop-filter: blur(var(--glass-frost, 2px)) saturate(1.2);
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:

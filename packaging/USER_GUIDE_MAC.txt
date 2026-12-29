@@ -1,33 +1,30 @@
-FL Transfer · macOS 使用说明
+FL Transfer 1.4.0 · macOS 预览版
 
 安装
 
-在「关于本机」查看处理器。Apple 芯片选择 arm64 包，Intel 处理器选择 x86_64 包。
-系统需要 macOS 14 Sonoma 或更新版。用 Mac 的归档实用工具解压 ZIP，将 FL Transfer.app 拖到「应用程序」后打开。包内自带 Python 和拖放组件。
+需要 macOS 14 或更高版本。在「关于本机」查看芯片。M 系列选 arm64，Intel 选 x86_64。
+用「归档实用工具」解压 ZIP，把 FL Transfer.app 拖到「应用程序」并打开。无需安装 Python 或 Node.js。
+应用使用本地临时签名，未获得 Apple Developer ID 签名或公证。macOS 可能拦截首次打开。
+仅从 wuliluv/fl-transfer 的 GitHub Releases 下载，并核对 SHA-256。请勿关闭系统安全保护。
 
-这是本地签名的试用包，尚未通过 Apple 公证。首次打开遇到 Gatekeeper 提示时，可以在「系统设置 → 隐私与安全性」选择「仍要打开」。
+打开与合并
 
-迁移工程
+按 ⌘O 或把一个 .flp 或 FL Studio 工程 .zip 拖进窗口。用 ⌘F 搜索，按住 ⌘ 或 Shift 点击可多选。
+选中通道或 Pattern，点击「合并到工程」，选择目标 .flp。程序生成新的工程，保留原文件。
+跨系统迁移时请一并复制采样并保留子目录，确认 Mac 装有兼容的插件及格式。
 
-1. 将保存过的 .flp 拖到 FL Transfer 窗口，或者点「浏览」。选中采样、乐器或 Pattern。按住 Command 可逐项多选，按住 Shift 可选择一段，Command+A 全选卡片。
-2. 点「合并到工程文件…」并选择目标 .flp。工具在同一文件夹生成一份带 (transfer) 的新工程，在 Finder 中显示它。来源和目标文件均按原样保留。
-3. 要只搬 Pattern 的音符，选中「Pattern 仅导入 MIDI」。每个有音符的原通道会对应一个空 Sampler，共用音源的 Pattern 会共用同一个 Sampler。
+混音台
 
-迁移 Layer 时，选中使用它的 Pattern，并关闭「Pattern 仅导入 MIDI」。Layer 和子通道会一起导入，保留链接以及各自的音符。本批 Pattern 共用的子通道只创建一次。
-
-试听与拖放
-
-点 WAV 波形可以从点击处试听。点播放按钮或按空格播放和停止。使用 Mac 当前的默认音频输出，其他音频格式由系统解码。
-采样和乐器卡片可以拖成通道预设，建议放到 FL Studio 的通道机架空白处。打开「采样拖出为音频文件」可拖出原始采样。
-跨系统移动工程时，把采样和来源工程放在一起，尽量保留采样原来的子目录。插件通道需要在 Mac 上安装 FL 能识别的相同插件及格式。
+打开「混音台」，按住预设卡片拖到 FL Studio 的目标混音轨。请先用工程副本检查落点和效果链。
+如果目标没有接收，点卡片上的文件夹图标，在 Finder 里找到 .fst，再从 Finder 拖入 FL。
+「导出全部 .fst」将文件写到 ~/FLTransfer/混音台预设/工程名/。预设不含插件本体。
+当前发布没有在装有 FL Studio 的 Mac 上验证真实落点，不会在拖放失败时自动发送给 Master。
 
 发送到 FL Studio
 
-在 FL Studio 打开目标工程并只保留这一个 FL 实例，然后在 FL Transfer 点「发送到 FL」。拖入 Pattern 会使用同一流程。
-第一次发送 Pattern 时，在「系统设置 → 隐私与安全性 → 辅助功能」允许 FL Transfer。只保留目标 FL 实例，先把工程保存成 .flp 或 FL 的 ZIP 工程包。工具尝试发出 Command+S，再读取保存后的通道数。如果出现手动确认窗口，请先在 FL 保存，再按提示选择同一份目标工程。
-「已提交给 FL」表示 macOS 已将预设交给 FL Studio，加载结果和 Pattern 编号请在 FL 内核对。需要诊断时可点「复制本次日志」。也可以用「合并到工程文件…」迁移。
+只打开一个 FL Studio 实例，并先保存目标工程。在「系统设置 → 隐私与安全性 → 辅助功能」中允许
+FL Transfer 后，程序才能识别目标和请求保存。发送 Pattern 前会尝试让 FL 执行 ⌘S。
+「已交给 FL」表示系统已提交文件。请在 FL 中核对实际加载结果。也可使用「合并到工程」离线迁移。
 
-设置和日志
-
-设置和最近打开的来源工程记录在 ~/Library/Application Support/FLTransfer/settings.json。
-「复制本次日志」包含发送过程和工程路径。启动错误记录在系统临时目录下的 FLTransfer/error.log。
+设置保存在 ~/Library/Application Support/FLTransfer/settings.json。
+启动异常会记录在 ~/Library/Logs/FL Transfer.log。

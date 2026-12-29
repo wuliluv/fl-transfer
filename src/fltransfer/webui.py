@@ -44,6 +44,9 @@ def _follow_pointer(stop: threading.Event) -> tuple[tuple[int, int] | None, bool
     The button state is read asynchronously and an injected press can be missed for the first
     few milliseconds, so a pointer that has travelled and then stopped moving counts as let go.
     """
+    if sys.platform == "darwin":
+        from . import macos
+        return macos.follow_pointer(stop, DRAG_THRESHOLD)
     if sys.platform != "win32":
         return None, False
     import ctypes
@@ -356,8 +359,13 @@ class Api:
         if not self._insert_lock.acquire(blocking=False):
             return {"ok": False, "error": "请先结束上一次拖放。"}
         try:
+            host = getattr(self._window, "_fl_drag", None) if sys.platform == "darwin" else None
+            press = host.press if host is not None else None
             path = src.drag_file(f"i{number}")
-            if src is not self._source or not native_drag.drag_file(self._window, path):
+            if src is not self._source:
+                return {"ok": False, "cancelled": True}
+            accepted = host.drag(path, press) if host is not None else native_drag.drag_file(self._window, path)
+            if not accepted:
                 return {"ok": False, "cancelled": True}
             return {"ok": True, "files": [path.name]}
         except Exception as exc:  # .NET also raises platform-specific exceptions through pythonnet
@@ -395,7 +403,12 @@ class Api:
             self._drag = None
 
     def _watch_drop(self, key: str, stop: threading.Event) -> None:
-        point, over_fl = _follow_pointer(stop)
+        try:
+            point, over_fl = _follow_pointer(stop)
+        except Exception as exc:
+            if not stop.is_set():
+                self._drop = {"ok": False, "error": f"无法确认落点：{exc}"}
+            return
         if stop.is_set():
             return
         if point is None:
@@ -413,7 +426,7 @@ class Api:
             self._drop = {"ok": False, "error": f"发送没有完成：{exc}"}
 
     def export_inserts(self) -> dict:
-        """Write every insert of the open project to its own .fst, next to the program."""
+        """Write each insert to its own .fst in the project export folder."""
         if self._source is None:
             return {"ok": False, "error": "先选一个工程"}
         try:
@@ -433,7 +446,8 @@ class Api:
         try:
             target = export.write_insert(src.project, src.path, number)
             if sys.platform == "darwin":
-                subprocess.Popen(["open", "-R", str(target)])
+                from . import macos
+                macos.reveal(target)
             else:
                 subprocess.Popen(["explorer", "/select,", str(target)])
         except (TransferError, OSError, flp.FLPError) as exc:
@@ -441,9 +455,15 @@ class Api:
         return {"ok": True, "path": str(target), "name": target.name}
 
     def reveal(self, path: str) -> dict:
-        """Open a folder in Explorer so the files can be dragged straight into FL."""
+        """Show an export folder in Finder or Explorer."""
         try:
-            os.startfile(path)                    # noqa: S606 - the user asked to see this folder
+            if sys.platform == "darwin":
+                folder = Path(path).resolve(strict=True)
+                if not folder.is_dir():
+                    return {"ok": False, "error": "找不到导出文件夹。"}
+                subprocess.Popen(["/usr/bin/open", str(folder)], close_fds=True)
+            else:
+                os.startfile(path)                # noqa: S606 - the user asked to see this folder
         except (OSError, AttributeError) as exc:
             return {"ok": False, "error": str(exc)}
         return {"ok": True}
@@ -584,7 +604,7 @@ def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, str]:
 
 
 def _enable_file_drop(window) -> None:
-    """WebView2 supplies local paths only to the native DOM drop handler."""
+    """Receive native file paths from WebView2 or WKWebView."""
     def dropped(event):
         files = event.get("dataTransfer", {}).get("files", [])
         if len(files) == 1:
@@ -607,15 +627,22 @@ def run_window(api: Api, *, check=None) -> int:
     try:
         api._window = webview.create_window(
             "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
-            background_color="#081b40", text_select=False, frameless=True, easy_drag=False,
-            hidden=check is not None)
+            background_color="#081b40", text_select=False, frameless=sys.platform != "darwin", easy_drag=False,
+            hidden=check is not None and sys.platform != "darwin")
+        if sys.platform == "darwin":
+            from . import macos_drag
+            api._window.events.before_show += lambda: macos_drag.install(api._window)
         api._window.events.loaded += lambda: _enable_file_drop(api._window)
         icon = dist.parent / "icon.ico" if getattr(sys, "frozen", False) else HERE.parents[1] / "packaging" / "icon.ico"
         webview.start(func=check, args=(api._window,) if check else None,
-                      gui="edgechromium" if sys.platform == "win32" else None,
+                      gui={"win32": "edgechromium", "darwin": "cocoa"}.get(sys.platform),
                       icon=str(icon) if sys.platform == "win32" and icon.is_file() else None,
                       debug=bool(os.environ.get("FLTRANSFER_WEB_DEBUG")))
     finally:
+        api._drag_cancel()
+        if sys.platform == "darwin" and api._window is not None:
+            from . import macos_drag
+            macos_drag.uninstall(api._window)
         served.shutdown()
         served.server_close()
     return 0

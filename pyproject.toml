@@ -26,12 +26,13 @@ dependencies = []
 dnd = ["tkinterdnd2>=0.4"]
 # The cards are drawn as real glass (refracted backdrop, Fresnel rim). Without numpy the window
 # still works, it just paints flat cards instead.
-# `fltransfer web` shows the same cards in a WebView2 window; needs pywebview and a built webui/dist.
+# The web UI runs in WebView2 on Windows and WKWebView on macOS. Build webui/dist first.
 web = ["pywebview>=5.0"]
 # macOS only: talking to FL Studio and playing samples goes through pyobjc.
 macos = [
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
     "pyobjc-framework-AVFoundation>=10.0; sys_platform == 'darwin'",
 ]
 

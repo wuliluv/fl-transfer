@@ -25,7 +25,7 @@ class DragInsertTest(unittest.TestCase):
         self.find = stack.enter_context(patch.object(webui.live, "find_target"))
         self.drag = stack.enter_context(patch.object(native_drag, "drag_file", return_value=True))
         self.api = webui.Api()
-        self.api._window = Mock()
+        self.api._window = Mock(spec=["native"])
         p = project([block("Master", [("Fruity Limiter", "")]),
                      block("鼓组", [("Fruity Delay 3", "Delay")]), block("鼓组", [("EQUO", "")])])
         source = model.Source.__new__(model.Source)

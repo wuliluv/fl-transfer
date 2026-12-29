@@ -1,0 +1,17 @@
+FL Transfer for macOS · WKWebView edition
+
+FL Transfer is based on LaDoSo/fl-transfer (MIT). FL Studio is a trademark of Image-Line.
+This independent project is not affiliated with Image-Line.
+https://github.com/LaDoSo/fl-transfer
+
+UI components include React, React DOM, Scheduler and the liquid-glass rendering code.
+The application uses the system WebKit framework through pywebview and PyObjC.
+https://github.com/r0x0r/pywebview
+https://github.com/ronaldoussoren/pyobjc
+
+The package contains CPython and the PyInstaller bootloader (GPL with the PyInstaller
+bootloader exception). The bundled Python modules include bottle, proxy_tools and
+typing_extensions. See the included licenses and the following upstream notices.
+https://docs.python.org/3/license.html
+https://pyinstaller.org/en/stable/license.html
+https://pypi.org/project/proxy-tools/

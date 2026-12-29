@@ -263,7 +263,11 @@ def export_inserts(p: Project, project_path, folder: Path | None = None,
     the button twice does not litter it with "Master (2).fst".
     """
     stem = safe_name(Path(project_path).stem, "master")
-    where = (folder if folder is not None else app_dir() / "混音台预设") / stem
+    if folder is None:
+        # The signed application bundle must stay byte-for-byte unchanged.
+        base = Path.home() / "FLTransfer" if sys.platform == "darwin" else app_dir()
+        folder = base / "混音台预设"
+    where = folder / stem
     written: list[Path] = []
     failures: list[str] = []
     try:

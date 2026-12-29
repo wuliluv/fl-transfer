@@ -1,6 +1,6 @@
 :root {
   color-scheme:dark;
-  font:14px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  font:14px/1.5 -apple-system,"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
   color:#f9fbff;
   background:#0b2350;
   --accent:#e7f6ff;
@@ -11,7 +11,7 @@
 }
 * { box-sizing:border-box }
 body,h1,p { margin:0 }
-body { user-select:none; overflow:hidden; -webkit-font-smoothing:antialiased }
+body { -webkit-user-select:none; user-select:none; overflow:hidden; -webkit-font-smoothing:antialiased }
 button,input { font:inherit; color:inherit; background:none; border:0; padding:0; outline:none }
 button,.status,.brand,.connection,.source > div,.search,.fav-count,.clear { display:inline-flex; align-items:center; gap:8px }
 button { justify-content:center; cursor:pointer; white-space:nowrap; transition:background .14s,color .14s,border-color .14s,box-shadow .14s }
@@ -20,7 +20,7 @@ button:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
 button:active:enabled { filter:brightness(.91) }
 .icon { flex:none; vertical-align:middle }
 small { font-size:12px }
-kbd { font:11px/1.5 "Segoe UI",sans-serif; white-space:nowrap; letter-spacing:.1px }
+kbd { font:11px/1.5 -apple-system,"Segoe UI",sans-serif; white-space:nowrap; letter-spacing:.1px }
 .ellipsis { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .spacer { flex:1; min-width:0 }
 .icon-btn { width:30px; height:30px; border-radius:50%; color:#e7f3ffcb; flex:none }
@@ -156,7 +156,7 @@ footer { display:flex; flex:none; gap:10px; align-items:center; padding:0 25px; 
 .foot-note { flex:none; color:#dfecffd6 }
 .drag-preview[hidden] { display:none }
 .drag-preview { left:0; top:0; display:flex; align-items:center; gap:8px; max-width:270px; position:fixed; z-index:10; border:1px solid; border-radius:8px; padding:9px 13px; font-size:13px; pointer-events:none; background:#23262af7; box-shadow:0 8px 18px #0006 }
-.drop-layer { z-index:20; position:fixed; inset:12px; background:#0d3569b3; backdrop-filter:blur(4px); border:2px dashed #def2ffb3; border-radius:28px; display:flex; gap:14px; flex-direction:column; align-items:center; justify-content:center; font-size:18px; font-weight:600; color:white; pointer-events:none }
+.drop-layer { z-index:20; position:fixed; inset:12px; background:#0d3569b3; -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px); border:2px dashed #def2ffb3; border-radius:28px; display:flex; gap:14px; flex-direction:column; align-items:center; justify-content:center; font-size:18px; font-weight:600; color:white; pointer-events:none }
 
 /* One wallpaper behind the whole window, so moving a glass card changes its refraction. */
 .wallpaper { position:fixed; inset:0; z-index:-1; pointer-events:none; background:center / cover no-repeat url("/tide.png"); transition:filter .25s }
@@ -176,7 +176,7 @@ footer { display:flex; flex:none; gap:10px; align-items:center; padding:0 25px; 
 .file-row:last-child { border-bottom:0 }
 .glass.library-list { max-height:none }
 @media (prefers-reduced-transparency:reduce) {
-  .app .glass { background-color:#122b4eeb; backdrop-filter:none !important }
+  .app .glass { background-color:#122b4eeb; -webkit-backdrop-filter:none !important; backdrop-filter:none !important }
 }
 
 .appearance span { width:18px; height:18px; border-radius:50%; background:linear-gradient(140deg,#9cdeff 5%,#398df6 46%,#f1d6ff 60%,#ae77ff); box-shadow:inset 0 0 0 1px #ffffffb5,0 1px 5px #121c4f32 }

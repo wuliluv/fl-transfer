@@ -9,6 +9,10 @@ import { Wallpaper } from "./liquid/Wallpaper";
 import type { Symbol } from "./Icon";
 import type { ClipView, FavoriteView, OpenedProject, ProjectView, SendResult } from "./types";
 
+const mac = /^Mac/.test(navigator.platform);
+const modifier = mac ? "⌘" : "Ctrl";
+const dragRegion = mac ? "" : " pywebview-drag-region";
+
 const nav = [
   ["projects", "工程库", "library"], ["favorites", "我的收藏", "star"],
   ["all", "全部素材", "all"], ["notes", "带音符", "notes"], ["plain", "不带音符", "wave"],
@@ -194,7 +198,7 @@ export default function App() {
       const missing = result.missing?.length || 0;
       say("已另存为 " + result.path + (missing ? " · 缺少 " + missing + " 个采样" : ""), missing ? "warn" : "ok");
     } else {
-      say((mixer ? "已拖出 " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
+      say((mixer ? "已拖出 " : mac ? "已交给 FL " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
     }
   }, [api, mixer, movePreview, say, warn]);
   const send = (merge: boolean) => api && selected.length && run(merge ? "正在合并到新工程…" :
@@ -262,7 +266,7 @@ export default function App() {
     </button>;
   const hint = library ? "可直接拖入 .flp 或 .zip 工程" : mixer ?
     "按住预设卡片，拖到 FL 混音台的目标轨道" : selected.length ?
-      "已选择 " + selected.length + " 项 · 按 Esc 清空" : "按住卡片拖到 FL，按 Ctrl 或 Shift 点击可多选";
+      "已选择 " + selected.length + " 项 · 按 Esc 清空" : `按住卡片拖到 FL，按 ${modifier} 或 Shift 点击可多选`;
   const location = nav.find(n => n[0] === page)![1];
 
   return <div className={"app" + (compact ? " compact" : "")} data-theme={theme}
@@ -288,10 +292,10 @@ export default function App() {
     }}>
     <Wallpaper/>
     <header className="titlebar">
-      <div className="brand pywebview-drag-region"><Brand/>FL Transfer</div>
+      <div className={"brand" + dragRegion}><Brand/>FL Transfer</div>
       {!starting && ready && <button className="icon-btn panel-toggle" title={compact ? "展开侧栏" : "收起侧栏"}
         onClick={() => setCompact(v => !v)}><Icon name="panel" size={17}/></button>}
-      <div className="title-space pywebview-drag-region">
+      <div className={"title-space" + dragRegion}>
         {opened && <span className="title-project ellipsis" title={opened.path}>{opened.name}</span>}
       </div>
       <button className="appearance icon-btn" aria-label="切换玻璃配色"
@@ -303,7 +307,7 @@ export default function App() {
       <span className={"connection" + (target?.running ? " online" : "")} title={target?.target?.name || target?.error}>
         <i/>{!target ? "正在检测 FL" : target.running ? "FL Studio 已打开" : "FL Studio 未打开"}
       </span>
-      <WindowButtons api={api}/>
+      {!mac && <WindowButtons api={api}/>}
     </header>
 
     {!ready ? <div className="loading">{notice?.text || "正在连接桌面窗口…"}</div> :
@@ -313,13 +317,13 @@ export default function App() {
           <h1>打开 FL Studio 工程</h1>
           <p>拖入 .flp 或 .zip，浏览素材与混音台预设</p>
           <button className="primary" disabled={blocked} onClick={() => open()}><Icon name="open"/>选择工程文件</button>
-          <small>Ctrl + O</small>
+          <small>{modifier} + O</small>
         </Glass>
       </main> :
       <div className="workspace">
         <Glass as="aside" radius={28} scale={54} bevelDepth={19} aberration={4} frost={4} tint={0.055}>
-          <button className="primary open-btn" disabled={blocked} onClick={() => open()} title="打开工程 (Ctrl + O)">
-            <Icon name="plus" size={19}/><span>打开工程</span><kbd>Ctrl O</kbd>
+          <button className="primary open-btn" disabled={blocked} onClick={() => open()} title={`打开工程 (${modifier} + O)`}>
+            <Icon name="plus" size={19}/><span>打开工程</span><kbd>{modifier} O</kbd>
           </button>
           <nav aria-label="资料库">{nav.slice(0, 2).map(navItem)}</nav>
           {opened && <>
@@ -355,7 +359,7 @@ export default function App() {
               <Icon name="search" size={17}/>
               <input ref={search} placeholder={mixer ? "搜索轨道或效果器" : library ? "搜索" + (page === "favorites" ? "收藏或工程" : "工程名称或路径") : "搜索素材或插件"}
                 value={filter} onChange={e => input(e.target.value)}/>
-              {filter ? <button className="icon-btn" onClick={() => input("")} title="清除搜索"><Icon name="close" size={15}/></button> : <kbd>Ctrl F</kbd>}
+              {filter ? <button className="icon-btn" onClick={() => input("")} title="清除搜索"><Icon name="close" size={15}/></button> : <kbd>{modifier} F</kbd>}
             </Glass>
             {mixer && <Glass className="segments" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.04}>
               <button aria-pressed={filteringFx} disabled={!withFx} onClick={() => { setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>有效果器 <b>{withFx}</b></button>

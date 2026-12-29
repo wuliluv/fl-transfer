@@ -112,7 +112,7 @@ class ApiRevealTest(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             self.assertEqual(result["name"], "Drums.fst")
             self.assertEqual(len(calls), 1)
-            expected = ["open", "-R"] if sys.platform == "darwin" else ["explorer", "/select,"]
+            expected = ["/usr/bin/open", "-R"] if sys.platform == "darwin" else ["explorer", "/select,"]
             self.assertEqual(calls[0][:2], expected)
             self.assertTrue(calls[0][2].endswith("Drums.fst"))
             self.assertTrue(Path(calls[0][2]).exists())
