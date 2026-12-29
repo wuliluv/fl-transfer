@@ -21,9 +21,6 @@ from .flp import FLPError
 from .model import PRESET, SAMPLE, Clip, Source, recent_projects
 
 try:  # optional: real drag and drop out of the window
-    _vendor = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "vendor")
-    if os.path.isdir(_vendor) and _vendor not in sys.path:
-        sys.path.insert(0, _vendor)
     from tkinterdnd2 import COPY, DND_FILES, TkinterDnD
     HAVE_DND = True
 except Exception:  # noqa: BLE001 - missing package or missing native library

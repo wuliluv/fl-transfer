@@ -115,7 +115,7 @@ FL Studio 可以安装在任意盘。发送和拖入 Pattern 时会优先定位�
 使用 64 位 Python、Node.js、pnpm 和带简体中文语言包的 Inno Setup 6。已验证的组合为 Python 3.14、PyInstaller 6.21、pywebview 6.2、Node.js 24、pnpm 12 和 Inno Setup 6.7。首次构建需要网络。
 
 ```powershell
-python -m pip install -e ".[web]" pyinstaller
+python -m pip install -e ".[web,dnd]" pyinstaller
 # 仅在 ISCC.exe 不在 PATH 或默认目录时指定编译器路径
 $env:ISCC = "D:\Inno Setup 6\ISCC.exe"
 python packaging/build.py

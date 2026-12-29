@@ -20,7 +20,6 @@ NAME = "FL Transfer"
 ICON = HERE / "icon.ico"
 RELEASE = ROOT / "release"
 WORK = RELEASE / "work"
-TKDND = ROOT / "vendor" / "tkinterdnd2" / "tkdnd" / "win-x64"
 WEBUI = ROOT / "webui"
 
 VERSION_FILE = """VSVersionInfo(
@@ -99,6 +98,11 @@ def notices(folder: Path) -> None:
 
 
 def build_program(stage: Path) -> Path:
+    # tkinterdnd2 supplies its own PyInstaller hook for the current CPU and Tcl version.
+    try:
+        importlib.metadata.distribution("tkinterdnd2")
+    except importlib.metadata.PackageNotFoundError as exc:
+        raise SystemExit('请先运行 python -m pip install -e ".[web,dnd]" pyinstaller') from exc
     spec = stage / "spec"
     spec.mkdir()
     version = spec / "version.txt"
@@ -106,8 +110,7 @@ def build_program(stage: Path) -> Path:
     args = [
         sys.executable, "-m", "PyInstaller", "--windowed", "--onedir", "--noupx", "--log-level", "WARN",
         "--name", NAME, "--icon", str(ICON), "--version-file", str(version),
-        "--paths", str(ROOT / "src"), "--paths", str(ROOT / "vendor"),
-        "--add-data", f"{TKDND}{os.pathsep}tkinterdnd2/tkdnd/win-x64",
+        "--paths", str(ROOT / "src"),
         "--add-data", f"{ICON}{os.pathsep}.",
         "--add-data", f"{WEBUI / 'dist'}{os.pathsep}webui",
         "--distpath", str(stage), "--workpath", str(stage / "work"), "--specpath", str(spec),
@@ -117,6 +120,8 @@ def build_program(stage: Path) -> Path:
         args += ["--exclude-module", module]
     subprocess.run(args + [str(HERE / "app.py")], check=True, cwd=ROOT)
     folder = stage / NAME
+    if not any(folder.rglob("*tkdnd*.dll")):
+        raise SystemExit("未打包 TkDND 拖放库，请检查 tkinterdnd2 和 PyInstaller 版本。")
     shutil.copyfile(HERE / "USER_GUIDE.txt", folder / "使用说明.txt")
     notices(folder)
     return folder

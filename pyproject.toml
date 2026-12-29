@@ -21,11 +21,8 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-# The window drags files out of itself through tkinterdnd2. A copy ships in vendor/, so this is only
-# needed when the package is installed instead of run from a checkout.
-dnd = ["tkinterdnd2>=0.4"]
-# The cards are drawn as real glass (refracted backdrop, Fresnel rim). Without numpy the window
-# still works, it just paints flat cards instead.
+# File drag and drop for the classic window and the Windows release.
+dnd = ["tkinterdnd2==0.7.0"]
 # The web UI runs in WebView2 on Windows and WKWebView on macOS. Build webui/dist first.
 web = ["pywebview>=5.0"]
 # macOS only: talking to FL Studio and playing samples goes through pyobjc.

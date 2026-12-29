@@ -4,11 +4,17 @@
 
 **Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0/FL-Transfer-Setup-1.5.0-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0/FL-Transfer-1.5.0-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0)
 
-[安装与启动](#安装与启动) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
+**macOS 14 及以上 · 预览版**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.1/FL-Transfer-1.5.0-macos-arm64.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.1/FL-Transfer-1.5.0-macos-x86_64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.1)
+
+[安装与启动](#安装与启动) · [Mac 版](#macos-预览版) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
 
 ![混音台预设卡片，显示轨道名称、效果器链、槽位和通道数](docs/web-mixer.png)
 
 ## 安装与启动
+
+**v1.5.0** 打开工程时会自动整理单轨预设和跨轨路由。点星标可以把单轨、整组路由、Pattern 或通道保存在本地。
+
+### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
@@ -17,9 +23,20 @@
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
 
-界面使用 Microsoft Edge WebView2。安装程序只在缺少运行时时联网安装。便携版用户可以[从微软获取 WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。macOS 版本正在单独验证。
+界面使用 Microsoft Edge WebView2。安装程序只在缺少运行时时联网安装。便携版用户可以[从微软获取 WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
-**v1.5.0** 打开工程时会自动整理单轨预设和跨轨路由。点星标可以把单轨、整组路由、Pattern 或通道保存在本地。
+### macOS 预览版
+
+在「关于本机」查看芯片。M 系列下载 `arm64`，Intel 下载 `x86_64`。用「归档实用工具」解压 ZIP，把 **FL Transfer.app** 拖到「应用程序」。程序使用系统的 WKWebView，已包含 Python 和前端资源。
+
+![在 Intel Mac 上运行的 FL Transfer 1.5.0，显示混音台预设和路由组合](docs/mac-mixer.png)
+
+- 按 `⌘O` 打开工程，`⌘F` 搜索，`⌘A` 全选素材。下文的 `Ctrl` 快捷键在 Mac 上对应 `⌘`。
+- 如果 FL 没有接收拖放，点卡片的文件夹图标，在 Finder 里定位 `.fst`，再从 Finder 拖入 FL。
+- 使用「发送到 FL」需要在「系统设置 → 隐私与安全性 → 辅助功能」授权。也可以用「合并到工程」生成独立的工程副本。
+
+> [!IMPORTANT]
+> Mac 版使用本地临时签名，未经 Apple Developer ID 签名和公证，首次启动可能被系统拦截。[两种架构的自动化测试](https://github.com/wuliluv/fl-transfer/actions/runs/52455808811) 已验证应用启动、界面、拖放文件对象、路由合并和收藏回读。尚未在装有 FL Studio 的 Mac 上验证实际拖放和实时发送。建议先用工程副本试用。
 
 ## 混音台预设
 
@@ -32,9 +49,9 @@
 > [!WARNING]
 > 加载预设会替换目标轨道的效果链。第一次使用建议先拖到空轨。预设保留效果器顺序、空槽和轨道自身的参数。单独拖入 `.fst` 只替换一条轨道。要保留跨轨连线，请使用下方的「路由组合」。
 
-**只取一条**时，点卡片右下角的文件夹图标，资源管理器会选中这条轨道的 `.fst`。也可以直接从那里拖进 FL。
+**只取一条**时，点卡片右下角的文件夹图标，资源管理器或 Finder 会选中这条轨道的 `.fst`。也可以直接从那里拖进 FL。
 
-**保存整套**时，点「导出全部 .fst」，每条轨道各存一份，默认位置为软件目录下的 `混音台预设/<工程名>/`。软件目录不可写时，改存到用户目录下的 `FLTransfer\混音台预设`。重复导出会复用未改动的预设，并保留手动编辑过的文件。
+**保存整套**时，点「导出全部 .fst」，每条轨道各存一份。Windows 默认保存在软件目录下的 `混音台预设/<工程名>/`。macOS 和软件目录不可写的 Windows 安装使用用户目录下的 `FLTransfer/混音台预设/<工程名>/`。重复导出会复用未改动的预设，并保留手动编辑过的文件。
 
 ## 路由组合
 
@@ -54,7 +71,12 @@
 
 点混音台卡片上的星标保存单轨，点组合页面的星标保存整组。在「我的收藏」里可直接拖出单轨，或用收藏的组合新建、合并工程。Pattern 和通道也可以从收藏打开。使用第三方效果器和采样时，目标电脑仍需安装兼容插件并能访问外部采样。
 
-**Windows 数据目录**在 `FL Transfer.exe` 旁边的 `Data`。设置和工程库只保存配置与路径，打开前会检查原文件。同一工程反复打开不会生成工程副本。收藏文件保存在 `Data/收藏/`，常规拖放产生的临时文件会在正常退出时清理。移动便携版时，请一并带走 `Data`。
+工程库只记录工程路径，打开前会检查原文件。同一工程反复打开不会生成工程副本。收藏会单独存入数据目录下的 `收藏/` 文件夹。常规拖放产生的临时文件会在正常退出时清理。
+
+| 平台 | 设置、工程库与收藏的位置 |
+| --- | --- |
+| Windows | `FL Transfer.exe` 旁的 `Data/`，移动便携版时请一并带走 |
+| macOS | `~/Library/Application Support/FLTransfer/`，替换应用后仍会保留 |
 
 ![带音符的 Pattern 和音符缩略图，已多选 Drums 和 Kick](docs/web-patterns.png)
 
@@ -75,10 +97,12 @@
 
 ## 从源码运行
 
-开发环境需要 Python 3.10 或更高版本、Node.js 和 pnpm。以下命令从仓库根目录运行。本次发布使用 Node.js 24 和 pnpm 12。
+开发环境需要 Python 3.10 或更高版本、Node.js 和 pnpm。以下命令从仓库根目录运行。本次发布使用 Node.js 24 和 pnpm 12。仓库保留源码、测试、构建配置、界面资源和文档，安装包请从 [Releases](https://github.com/wuliluv/fl-transfer/releases) 下载。
+
+### Windows 源码运行
 
 ```powershell
-python -m pip install -e ".[web]"
+python -m pip install -e ".[web,dnd]"
 cd webui
 pnpm install --frozen-lockfile
 pnpm run build
@@ -87,6 +111,19 @@ python -m fltransfer web
 ```
 
 源码仓库不包含 `webui/dist`，更新前端后需重新构建。需要采样试听或「Pattern 仅导入 MIDI」时，可用 `python -m fltransfer gui` 或 `"FL Transfer.exe" --classic` 打开[传统窗口](docs/CLASSIC.md)。
+
+### macOS 构建
+
+在对应架构的 Mac 上安装 Python 3.13、Node.js 和 pnpm，从仓库根目录运行以下命令。
+
+```sh
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r packaging/requirements-macos.txt
+python packaging/build_macos.py
+```
+
+脚本会构建前端和 `.app`，打包后再解压，检查签名与架构，并启动应用测试。ZIP、SHA-256 和自检结果在 `release/` 下。也可在 [GitHub Actions](https://github.com/wuliluv/fl-transfer/actions/workflows/tests.yml) 手动运行工作流，同时构建 Apple 芯片和 Intel 两版。
 
 ## 命令行
 
