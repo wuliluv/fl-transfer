@@ -1,4 +1,4 @@
-FL Transfer 1.4.0 · macOS 预览版
+FL Transfer 1.5.0 · macOS 预览版
 
 安装
 
@@ -20,11 +20,18 @@ FL Transfer 1.4.0 · macOS 预览版
 「导出全部 .fst」将文件写到 ~/FLTransfer/混音台预设/工程名/。预设不含插件本体。
 当前发布没有在装有 FL Studio 的 Mac 上验证真实落点，不会在拖放失败时自动发送给 Master。
 
+路由与收藏
+
+拖入工程时，软件会自动整理单轨预设和路由组合。点轨道卡片的「路由」可选中当前轨和下游发送，点「查看整组」可包含共享总线的其他输入轨。
+「新建工程」保存已经连好线的 .flp。「合并到工程」在副本内追加轨道，保留原工程和目标 Master。目标需使用新版 FL 的可扩展混音台。
+单轨、整组路由、Pattern 和通道都可以点星标收藏。在「我的收藏」中筛选类别，可直接拖出单轨或复用组合。
+使用外部采样或插件仍需保留相应文件。路由组合不含来源 Master 效果链、编排、自动化或声卡输入输出。
+
 发送到 FL Studio
 
 只打开一个 FL Studio 实例，并先保存目标工程。在「系统设置 → 隐私与安全性 → 辅助功能」中允许
 FL Transfer 后，程序才能识别目标和请求保存。发送 Pattern 前会尝试让 FL 执行 ⌘S。
 「已交给 FL」表示系统已提交文件。请在 FL 中核对实际加载结果。也可使用「合并到工程」离线迁移。
 
-设置保存在 ~/Library/Application Support/FLTransfer/settings.json。
+设置、工程路径和收藏保存在 ~/Library/Application Support/FLTransfer/，移动或替换应用时会保留。
 启动异常会记录在 ~/Library/Logs/FL Transfer.log。

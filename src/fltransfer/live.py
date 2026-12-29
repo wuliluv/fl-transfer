@@ -306,7 +306,7 @@ def pattern_window(pid: int | None = None, hwnd: int | None = None,
 
 
 def _memo_path() -> Path:
-    if sys.platform == "win32":
+    if sys.platform in ("win32", "darwin"):
         from .storage import persistent
         return persistent("targets.json")
     return Path(tempfile.gettempdir()) / "FLTransfer" / "targets.json"
@@ -330,8 +330,6 @@ def _memo_save(data: dict) -> None:
 
 def _settings_path() -> Path:
     """Choices the user made (kept apart from the scratch folder, which cleaners may empty)."""
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "FLTransfer" / "settings.json"
     from .storage import persistent
     return persistent("settings.json")
 

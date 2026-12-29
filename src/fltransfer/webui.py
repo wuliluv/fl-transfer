@@ -360,8 +360,11 @@ class Api:
         if not self._insert_lock.acquire(blocking=False):
             return {"ok": False, "error": "请先结束上一次拖放。"}
         try:
+            host = getattr(self._window, "_fl_drag", None) if sys.platform == "darwin" else None
+            press = host.press if host is not None else None
             target = presets.favorite_asset(path, key, "mixer")
-            if not native_drag.drag_file(self._window, target):
+            accepted = host.drag(target, press) if host is not None else native_drag.drag_file(self._window, target)
+            if not accepted:
                 return {"ok": False, "cancelled": True}
             return {"ok": True, "files": [target.name]}
         except Exception as exc:

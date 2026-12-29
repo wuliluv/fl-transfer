@@ -51,6 +51,20 @@ class MacWebTest(unittest.TestCase):
         send.assert_not_called()
         ole.assert_not_called()
 
+    def test_saved_strip_uses_the_same_cocoa_host_as_a_project_card(self):
+        with patch.object(webui.favorites, "_store", return_value=self.root / "favorites.json"), \
+                patch.object(webui.native_drag, "drag_file") as ole:
+            self.assertTrue(self.api.star("i1"))
+            self.path.unlink()
+            self.api._source = None
+            self.host.drag.return_value = True
+            self.assertTrue(self.api.drag_favorite(str(self.path), "i1")["ok"])
+            file, press = self.host.drag.call_args.args
+            self.assertEqual(press, 7)
+            self.assertTrue(file.is_file())
+            self.assertEqual(flp.Project.load(file).format, 64)
+            ole.assert_not_called()
+
     def test_batch_and_finder_stay_outside_app(self):
         with patch.object(export, "app_dir", side_effect=AssertionError("must not write to app")):
             result = self.api.export_inserts()

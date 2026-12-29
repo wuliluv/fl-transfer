@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import platform
 import sys
+import tempfile
 import threading
 import time
 import traceback
 from pathlib import Path
 
-from fltransfer import __version__, flp, macos, model, webui
+from fltransfer import __version__, flp, macos, presets, routing, storage, webui
 
 
 def inspect_native(window, preset: Path, screenshot: Path) -> dict:
@@ -70,6 +71,10 @@ def inspect_native(window, preset: Path, screenshot: Path) -> dict:
 def selftest(report: Path, project: Path) -> int:
     info = {"version": __version__, "arch": platform.machine(), "ok": False,
             "frozen": bool(getattr(sys, "frozen", False))}
+    profile = tempfile.TemporaryDirectory(prefix="fltransfer-smoke-")
+    # Never touch a real user's library, even when running this diagnostic locally.
+    normal_directory = storage.directory
+    storage.directory = lambda: Path(profile.name)
     api = webui.Api()
 
     def inspect(window):
@@ -106,11 +111,35 @@ def selftest(report: Path, project: Path) -> int:
             info["format"] = flp.Project.load(preset).format
             info["no_press_cancelled"] = api.drag_insert(1, api._source.path).get("cancelled", False)
             info.update(inspect_native(window, preset, report.with_suffix(".png")))
+            src = api._source
+            prepared = presets.prepared(src)
+            info["route_groups"] = len(prepared.groups)
+            info["route_branches"] = sum(len(b.group.numbers) for b in prepared.groups.values())
+            api.star("i1", src.path)
+            api.star("r1", src.path)
+            api.star("c0", src.path)
+            info["saved"] = sorted(r["kind"] for r in webui.Api().favorites() if r["saved"])
+            info["favorite_cancelled"] = api.drag_favorite(src.path, "i1").get("cancelled", False)
+            saved = presets.favorite_asset(src.path, "r1", "routes")
+            fixture_copy = Path(profile.name) / "Destination.flp"
+            fixture_copy.write_bytes(src.project.dump())
+            output, mapping = routing.apply(saved.read_bytes(), fixture_copy)
+            again = routing.Graph(flp.Project.load(output))
+            info["routing"] = bool(again.edges[mapping[1]] == {mapping[7]: 0, mapping[9]: None}
+                                   and again.edges[mapping[3]] == {mapping[7]: 3200, mapping[8]: 5100})
+            window.run_js("document.querySelector('.route-chip')?.click()")
+            for _ in range(60):
+                if window.evaluate_js("document.querySelectorAll('.route-line').length"):
+                    break
+                time.sleep(.1)
+            info["route_rows"] = window.evaluate_js("document.querySelectorAll('.route-line').length")
             checks = ("frozen", "mac", "bridge", "icon", "wallpaper", "native_drag", "native_controls",
-                      "file_url", "no_press_cancelled", "screenshot", "cards", "inserts", "slots")
+                      "file_url", "no_press_cancelled", "screenshot", "cards", "inserts", "slots",
+                      "routing", "route_groups", "route_rows", "favorite_cancelled")
             info["ok"] = bool(all(info.get(k) for k in checks) and info["name"] == project.name
                               and "AppleWebKit" in info["engine"] and info["format"] == 64
-                              and info["inserts"] == info["tracks"])
+                              and info["inserts"] == info["tracks"] - 1
+                              and info["saved"] == ["channel", "mixer", "routes"])
         except Exception:
             info["error"] = traceback.format_exc()
         finally:
@@ -118,12 +147,17 @@ def selftest(report: Path, project: Path) -> int:
             window.destroy()
 
     try:
-        api._source = model.Source(str(project.resolve(strict=True)))
+        opened = api.open(str(project.resolve(strict=True)))
+        if not opened.get("ok"):
+            raise RuntimeError(opened.get("error"))
         macos.find_fl(None, None)
         macos.fl_windows()
         webui.run_window(api, check=inspect)
     except Exception:
         info.update(ok=False, error=traceback.format_exc())
+    finally:
+        storage.directory = normal_directory
+        profile.cleanup()
     report.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0 if info["ok"] else 1
 

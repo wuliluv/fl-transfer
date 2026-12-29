@@ -47,12 +47,13 @@ jobs:
           python-version: "3.13"
       - name: Check native architecture
         run: python -c "import platform; assert platform.machine() == '${{ matrix.arch }}'"
-      - name: Test macOS integration and mixer preset serialization
+      - name: Test macOS integration, routing and local favorites
         run: |
           python -m unittest discover -s tests -p 'test_macos*.py'
           PYTHONPATH=src python -m unittest discover -s tests -p test_mixer.py
           python -m unittest discover -s tests -p test_webui.py
           python -m unittest discover -s tests -p test_insert_drag.py
+          python -m unittest discover -s tests -p test_routing_library.py
 
       - uses: actions/setup-node@v4
         with:
@@ -63,7 +64,7 @@ jobs:
           python -m pip install -r packaging/requirements-macos.txt
       - name: Package, verify signatures and launch the extracted app
         timeout-minutes: 12
-        run: python packaging/build_macos_web.py
+        run: python packaging/build_macos.py
       - name: Upload app and smoke-test results
         if: always()
         uses: actions/upload-artifact@v4

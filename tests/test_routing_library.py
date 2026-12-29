@@ -155,7 +155,7 @@ class LibraryTest(unittest.TestCase):
             self.assertTrue(self.api.star(key))
         self.path.unlink()
         api = webui.Api()
-        api._window = Mock()
+        api._window = Mock(spec=["native", "create_file_dialog"])
         refs = {item["key"]: item for item in api.favorites()}
         self.assertTrue(all(f["saved"] and f["exists"] for f in refs.values()))
         self.assertEqual(len(list((self.data / "收藏").iterdir())), 4)

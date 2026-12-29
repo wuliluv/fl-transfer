@@ -1,18 +1,17 @@
-FL Transfer for macOS includes these third-party components.
+FL Transfer for macOS · WKWebView edition
 
-CPython and its bundled libraries from Astral Python Build Standalone
-https://github.com/astral-sh/python-build-standalone/releases/tag/20261124
-The Python license and third-party notices are in python/lib/python3.13/LICENSE.txt.
+FL Transfer is based on LaDoSo/fl-transfer (MIT). FL Studio is a trademark of Image-Line.
+This independent project is not affiliated with Image-Line.
+https://github.com/LaDoSo/fl-transfer
 
-Tcl/Tk 9.0.4
-The Tcl/Tk licenses are in this folder. https://www.tcl-lang.org/software/tcltk/license.html
-
-tkinterdnd2 0.7.0 (MIT) and TkDND (BSD-style)
-https://github.com/Eliav2/tkinterdnd2
-The tkinterdnd2 license is in vendor/tkinterdnd2/LICENSE.
-TkDND 2.10.3 is shipped on Apple silicon and TkDND 2.9.5 on Intel.
-https://github.com/petasis/tkdnd
-
-PyObjC 12.2.2 (MIT)
+UI components include React, React DOM, Scheduler and the liquid-glass rendering code.
+The application uses the system WebKit framework through pywebview and PyObjC.
+https://github.com/r0x0r/pywebview
 https://github.com/ronaldoussoren/pyobjc
-License files are included in the packages' .dist-info directories under Python site-packages.
+
+The package contains CPython and the PyInstaller bootloader (GPL with the PyInstaller
+bootloader exception). The bundled Python modules include bottle, proxy_tools and
+typing_extensions. See the included licenses and the following upstream notices.
+https://docs.python.org/3/license.html
+https://pyinstaller.org/en/stable/license.html
+https://pypi.org/project/proxy-tools/
