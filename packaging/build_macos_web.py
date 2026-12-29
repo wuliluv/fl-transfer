@@ -87,7 +87,7 @@ def verify_archive(archive: Path, stage: Path):
     app = unpacked / f"{NAME}.app"
     exe = app / "Contents" / "MacOS" / NAME
     run("codesign", "--verify", "--deep", "--strict", app)
-    run("lipo", "-verify_arch", ARCH, exe)
+    run("lipo", exe, "-verify_arch", ARCH)
     report = RELEASE / f"smoke-{ARCH}.json"
     fixture = stage / "Glass Session.flp"
     sample(fixture)

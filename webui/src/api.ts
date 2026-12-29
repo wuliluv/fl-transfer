@@ -139,7 +139,7 @@ export function bridge(): Promise<Bridge> {
       else if (Date.now() - started > 12000) {
         settled = true;
         window.removeEventListener("pywebviewready", check);
-        reject(new Error("没有连接到桌面窗口。请用 FL Transfer 网页版.bat 重新打开。"));
+        reject(new Error("没有连接到桌面窗口。请退出后重新打开 FL Transfer。"));
       }
       else setTimeout(check, 40);
     };
