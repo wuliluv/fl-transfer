@@ -11,8 +11,15 @@ https://developer.microsoft.com/microsoft-edge/webview2/
 混音台预设
 
 在左侧点「混音台」，按轨道或插件名搜索。按住卡片，拖到 FL Studio 混音台的目标轨道上松手。Esc 可以取消。
-加载预设会替换目标轨道的效果链，第一次建议用空轨测试。源工程里的跨轨发送和声卡输入输出需另行设置。
+加载单轨 .fst 会替换目标轨道的效果链，第一次建议用空轨测试。要保留连线请使用下方的「路由组合」。
 点卡片右下角的文件夹图标可在资源管理器中定位单条 .fst。点「导出全部 .fst」可保存整个工程的轨道预设。
+
+路由组合与收藏
+
+拖入工程时会自动识别并准备单轨预设和路由组合。点卡片下方「路由」可只取这条轨道和下游发送，点「查看整组」可带上共用总线的其他轨道。
+点「新建工程」可保存一份已接线的 .flp。点「合并到工程」会把带连线的轨道追加到目标工程的副本，保留目标 Master 和原工程。请使用新版 FL 保存的可扩展混音台工程。
+星标可分别收藏单轨或路由组合。「我的收藏」可按混音台、路由组合、Pattern 和通道筛选，单轨可从收藏列表直接拖到 FL。
+需要目标电脑已有兼容的插件和外部采样。路由组合不带来源工程的编排、自动化、声卡输入输出或 Master 效果链。
 
 Pattern 和通道
 
@@ -24,6 +31,6 @@ Pattern 和通道
 其他
 
 在程序目录中执行 "FL Transfer.exe" --classic 可以打开传统窗口，使用采样试听和仅导入 MIDI 功能。
-设置保存在 %APPDATA%\FLTransfer。启动失败时请查看 %TEMP%\FLTransfer\error.log。
+设置、历史路径和收藏都在程序旁的 Data 文件夹中。移动便携版时请一并移动 Data。启动失败时请查看 %TEMP%\FLTransfer\error.log。
 项目主页 https://github.com/wuliluv/fl-transfer
 反馈问题 https://github.com/wuliluv/fl-transfer/issues

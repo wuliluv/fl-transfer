@@ -31,7 +31,19 @@ export interface InsertSlot {
   plugin?: string;
 }
 
+export interface RouteGroup {
+  key: string;
+  name: string;
+  tracks: string[];
+  branches: Record<string, number[]>;
+  numbers: number[];
+  links: [number, number, number | null][];
+  starred: boolean;
+}
+
 export interface InsertView {
+  starred?: boolean;
+  routeKey?: string;
   color?: [number, number, number] | null;
   number: number;
   name: string;
@@ -50,6 +62,8 @@ export interface FavoriteView {
   isPattern: boolean;
   label: string;
   exists: boolean;
+  saved?: boolean;
+  savedKey?: string;
 }
 
 export interface OpenedProject {
@@ -62,6 +76,11 @@ export interface OpenedProject {
   patternCount: number;
   clips: ClipView[];
   mixer: InsertView[];
+  routes?: RouteGroup[];
+  savedBranches?: string[];
+  focusKey?: string;
+  fromFavorite?: boolean;
+  routingWarning?: string;
 }
 
 export interface WaveView {

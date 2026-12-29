@@ -402,14 +402,23 @@ class Transfer:
         self._chan_map[src_iid] = dst_iid
         self.report.reused.append((src_iid, dst_iid, dst[dst_iid]["name"]))
 
-    # ---- patterns --------------------------------------------------------
     def add_insert(self, number: int) -> int:
-        """Copy one mixer insert (its effect chain, volume, pan, sends) onto a new insert.
+        """Copy a strip with the transitive closure of its sends, returning its new number."""
+        from .routing import Graph
 
-        FL numbers mixer inserts by position, so the copy always lands at the end of the target
-        mixer; the settings record that goes with it is appended to the packed block at the end,
-        which is why the effect chain arrives already routed the way it was in the source.
-        """
+        params = next((e.data for e in self.src.events if e.id == mixer.MIXER_TAIL), b"")
+        if params[mixer.TAIL_HEADER + 4:mixer.TAIL_HEADER + 6] == b"\x00\x1f":
+            source, target = Graph(self.src), Graph(self.dst)
+            built, mapping = source.build(source.downstream(number), self.dst)
+            # Keep the target event identities so the usual transfer verifier can check them.
+            pos = target.tail - len(target.blocks[-1])
+            delta = len(built.events) - len(self.dst.events)
+            self._replace_data(self.dst.events[target.size], built.events[target.size].data)
+            self._replace_data(self.dst.events[target.tail], built.events[target.tail + delta].data)
+            self._insert(pos, built.events[pos:pos + delta])
+            return mapping[number]
+
+        # Unlabelled fixed-size strips don't provide remappable send records.
         found = mixer.blocks(self.src)
         if not 0 <= number < len(found):
             raise TransferError(f"来源工程没有 #{number} 号混音台轨道")
@@ -417,6 +426,8 @@ class Transfer:
         if where is None:
             raise TransferError("目标工程里没有混音台，无法放入效果器链")
 
+        if any(e.id == 235 and any(e.data[1:]) for e in found[number]):
+            raise TransferError("旧格式轨道包含跨轨发送，请先在新版 FL 中重新保存工程。")
         block = [Event(mixer.INSERT, bytes(1))]
         block += [Event(e.id, e.data) for e in found[number]]
         self._insert(where[1], block)
@@ -507,21 +518,25 @@ class Transfer:
         if path.exists():
             raise TransferError(f"refusing to overwrite {path}")
         self.verify()
-        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".fltransfer-") as stage:
-            tmp = Path(stage) / "project.part"
-            data = self.dst.dump()
-            with open(tmp, "wb") as fh:      # flush to the disk before the name appears
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            try:
-                if os.name == "nt":
-                    tmp.rename(path)     # Windows rename fails if another save claimed the name.
-                else:
-                    os.link(tmp, path)   # Publish the complete file without replacing an existing name.
-            except FileExistsError as exc:
-                raise TransferError(f"refusing to overwrite {path}") from exc
-        return path
+        return write_new(path, self.dst.dump())
+
+
+def write_new(path: Path, data: bytes) -> Path:
+    """Publish a fully written project, refusing to replace an existing file."""
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".fltransfer-") as stage:
+        tmp = Path(stage) / "project.part"
+        with open(tmp, "wb") as fh:      # flush to the disk before the name appears
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            if os.name == "nt":
+                tmp.rename(path)     # Windows rename fails if another save claimed the name.
+            else:
+                os.link(tmp, path)   # Publish the complete file without replacing an existing name.
+        except FileExistsError as exc:
+            raise TransferError(f"refusing to overwrite {path}") from exc
+    return path
 
 
 def _unique(name: str, taken: set[str]) -> str:

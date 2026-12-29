@@ -67,6 +67,7 @@ class Source:
         self.project, self.patterns, self.channels = project, patterns, channels
         self.layout, self.mtime, self._stamp = layout, stat.st_mtime, stamp
         self.mixer = mixer.read(project, channels)
+        self._prepared = None
         export.clear_sample_index()
 
     def changed_on_disk(self) -> bool:
@@ -193,7 +194,12 @@ class Source:
     def drag_file(self, key: str, channel_mode: str = PRESET) -> Path:
         """Create (or locate) the file to hand to FL for one row."""
         if key.startswith("i"):
-            return export.write_insert(self.project, self.path, int(key[1:]))
+            n = int(key[1:])
+            ready = getattr(self, "_prepared", None)
+            if ready is not None and n in ready.singles:
+                label = export.safe_name(self.mixer[n].label, f"Insert {n}")
+                return export._write_drag_file(self.path, label + ".fst", ready.singles[n])
+            return export.write_insert(self.project, self.path, n)
         pat, chan = self.parse_key(key)
         if pat is None:
             if channel_mode == SAMPLE:

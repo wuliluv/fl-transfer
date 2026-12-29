@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "./api";
 import type { Bridge } from "./api";
-import { ClipCard, InsertCard } from "./Cards";
+import { ClipCard, FavoriteRow, InsertCard, RouteCard } from "./Cards";
 import type { Preview } from "./Cards";
 import Icon, { Brand } from "./Icon";
 import { Glass } from "./liquid/Glass";
@@ -13,6 +13,7 @@ const mac = /^Mac/.test(navigator.platform);
 const modifier = mac ? "⌘" : "Ctrl";
 const dragRegion = mac ? "" : " pywebview-drag-region";
 
+const favoriteKinds = [["all", "全部"], ["mixer", "混音台"], ["routes", "路由组合"], ["pattern", "Pattern"], ["channel", "通道"]] as const;
 const nav = [
   ["projects", "工程库", "library"], ["favorites", "我的收藏", "star"],
   ["all", "全部素材", "all"], ["notes", "带音符", "notes"], ["plain", "不带音符", "wave"],
@@ -52,6 +53,20 @@ export default function App() {
   const [compact, setCompact] = useState(false);
   const [filter, setFilter] = useState("");
   const [fxOnly, setFxOnly] = useState(true);
+  const [showRoutes, setShowRoutes] = useState(false);
+  const [favoriteKind, setFavoriteKind] = useState("all");
+  const [resultFolder, setResultFolder] = useState("");
+  const [routeRoot, setRouteRoot] = useState(0);
+  const focusRoute = useCallback((key: string, n: number) => {
+    setRouteRoot(n);
+    setShowRoutes(true); setFilter(""); setNotice(null);
+    requestAnimationFrame(() => {
+      const item = document.querySelector<HTMLElement>('[data-route="b' + n + '"]') ||
+        document.querySelector<HTMLElement>('[data-route="' + CSS.escape(key) + '"]');
+      item?.scrollIntoView({ block: "nearest" });
+      item?.animate([{ outline: "2px solid #bfefff" }, { outline: "2px solid transparent" }], 950);
+    });
+  }, []);
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState("");
@@ -85,6 +100,7 @@ export default function App() {
     if (locked.current) return;
     locked.current = true;
     setBusy(message);
+    setResultFolder("");
     setNotice(null);
     try { await action(); }
     catch (error) { warn(error); }
@@ -136,16 +152,16 @@ export default function App() {
   const open = useCallback((path?: string, favorite?: FavoriteView, reload = false) => {
     if (!api) return;
     void run(path ? "正在读取工程…" : "正在选择工程…", async () => {
-      const result = path ? await api.open(path) : await api.open_file();
+      const result = favorite ? await api.open_favorite(favorite.path, favorite.key) : path ? await api.open(path) : await api.open_file();
       if (!result.ok) {
         if (result.error) say(result.error, "warn");
         return;
       }
       setOpened(result);
-      if (!reload) { change("all"); setFxOnly(true); }
+      if (!reload) { change("all"); setFxOnly(true); setShowRoutes(false); setRouteRoot(0); }
       else { setSelected([]); say("工程已重新载入", "ok"); }
       if (favorite) {
-        const found = result.clips.find(c => c.key === favorite.key);
+        const found = result.clips.find(c => c.key === (result.focusKey || favorite.key));
         if (found) {
           if (found.enabled) setSelected([found.key]);
           jumping.current = found.key;
@@ -176,14 +192,36 @@ export default function App() {
   const reload = () => {
     if (!api) return;
     if (library) void run("正在刷新…", () => refresh(api));
-    else if (opened) open(opened.path, undefined, true);
+    else if (opened && !opened.fromFavorite) open(opened.path, undefined, true);
   };
+  const mark = useCallback((key: string, starred: boolean) => {
+    setOpened(prev => prev && { ...prev,
+      clips: prev.clips.map(c => c.key === key ? { ...c, starred } : c),
+      mixer: prev.mixer.map(t => "i" + t.number === key ? { ...t, starred } : t),
+      routes: prev.routes?.map(r => r.key === key ? { ...r, starred } : r),
+      savedBranches: key.startsWith("b") ? [...(prev.savedBranches || []).filter(k => k !== key), ...(starred ? [key] : [])] : prev.savedBranches,
+    });
+  }, []);
   const star = useCallback((key: string) => api && run("正在更新收藏…", async () => {
-    const starred = await api.star(key);
-    setOpened(prev => prev && { ...prev, clips: prev.clips.map(c => c.key === key ? { ...c, starred } : c) });
+    const starred = await api.star(key, opened?.path);
+    mark(key, starred);
     await refresh(api);
-    say(starred ? "已加入我的收藏" : "已取消收藏", "ok");
-  }), [api, run, refresh, say]);
+    say(starred ? "已保存到本地收藏库" : "已取消收藏", "ok");
+  }), [api, run, refresh, say, mark, opened?.path]);
+  const unstar = (f: FavoriteView) => api && run("正在取消收藏…", async () => {
+    await api.unstar(f.path, f.key);
+    if (opened?.path === f.path) mark(f.key, false);
+    await refresh(api);
+    say("已取消收藏", "ok");
+  });
+  const useGroup = useCallback((path: string, key: string, saved: boolean, merge: boolean) =>
+    api && run(merge ? "选择要加入路由的目标工程…" : "选择新工程的保存位置…", async () => {
+      const result = await api.use_routes(path, key, saved, merge);
+      if (result.cancelled) return;
+      if (!result.ok || !result.path) { say(result.error || "这组路由未能保存。", "warn"); return; }
+      setResultFolder(result.path.replace(/[\\/][^\\/]+$/, ""));
+      say("已接好 " + result.count + " 条轨道 · 从轨道 " + result.first + " 开始 · " + result.path, "ok");
+    }), [api, run, say]);
   const report = useCallback((result: SendResult) => {
     movePreview(null);
     if (result.cancelled) {
@@ -198,9 +236,9 @@ export default function App() {
       const missing = result.missing?.length || 0;
       say("已另存为 " + result.path + (missing ? " · 缺少 " + missing + " 个采样" : ""), missing ? "warn" : "ok");
     } else {
-      say((mixer ? "已拖出 " : mac ? "已交给 FL " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
+      say((mixer || page === "favorites" ? "已拖出 " : mac ? "已交给 FL " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
     }
-  }, [api, mixer, movePreview, say, warn]);
+  }, [api, mixer, page, movePreview, say, warn]);
   const send = (merge: boolean) => api && selected.length && run(merge ? "正在合并到新工程…" :
     selected.some(k => k.startsWith("p")) ? "正在保存 FL 当前工程并发送 Pattern…" : "正在发送到 FL…",
     async () => report(await (merge ? api.merge(selected) : api.send(selected))));
@@ -239,8 +277,16 @@ export default function App() {
     matches(q, t.number, String(t.number).padStart(2, "0"), t.label, ...t.slots.flatMap(s => [s.label, s.plugin]))),
     [opened?.mixer, filteringFx, q]);
   const entries = projects.filter(p => matches(q, p.name, p.folder));
-  const bookmarks = stars.filter(f => matches(q, f.name, f.project));
-  const resultCount = page === "projects" ? entries.length : page === "favorites" ? bookmarks.length : mixer ? inserts.length : items.length;
+  const bookmarks = stars.filter(f => (favoriteKind === "all" || f.kind === favoriteKind) && matches(q, f.name, f.project));
+  const routes = useMemo(() => (opened?.routes || []).map(group => {
+    const branch = group.branches?.[routeRoot];
+    if (!branch) return group;
+    const included = new Set(branch), key = "b" + routeRoot;
+    return { ...group, key, name: opened!.mixer[routeRoot].label, numbers: branch,
+      tracks: branch.map(n => opened!.mixer[n].label), links: group.links.filter(([n]) => included.has(n)),
+      starred: opened!.savedBranches?.includes(key) ?? false };
+  }).filter(group => matches(q, group.name, ...group.tracks, ...group.numbers)), [opened, routeRoot, q]);
+  const resultCount = page === "projects" ? entries.length : page === "favorites" ? bookmarks.length : mixer ? (showRoutes ? routes.length : inserts.length) : items.length;
   const input = (text: string) => { setFilter(text); setSelected([]); scroller.current?.scrollTo(0, 0); };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -265,7 +311,7 @@ export default function App() {
       <Icon name={icon}/><span>{title}</span><small>{counts[id]}</small>
     </button>;
   const hint = library ? "可直接拖入 .flp 或 .zip 工程" : mixer ?
-    "按住预设卡片，拖到 FL 混音台的目标轨道" : selected.length ?
+    (showRoutes ? "按连线自动分组，保留发送量和侧链，沿用目标工程的 Master" : "拖动单轨预设到 FL，点「路由」复用整组连线") : selected.length ?
       "已选择 " + selected.length + " 项 · 按 Esc 清空" : `按住卡片拖到 FL，按 ${modifier} 或 Shift 点击可多选`;
   const location = nav.find(n => n[0] === page)![1];
 
@@ -340,7 +386,7 @@ export default function App() {
         <main className="content">
           <div className="content-head">
             <h1>{location}</h1>
-            <button className="icon-btn refresh" title={library ? "刷新列表" : "从磁盘重新读取工程"} disabled={blocked} onClick={reload}>
+            <button className="icon-btn refresh" hidden={!!opened?.fromFavorite && !library} title={library ? "刷新列表" : "从磁盘重新读取工程"} disabled={blocked} onClick={reload}>
               <Icon name="refresh" size={16}/></button>
             <div className="spacer"/>
             {mixer ? <Glass as="button" className="secondary" radius={21} scale={21} frost={1.7} bevelDepth={8} disabled={blocked || !counts.mixer} onClick={exportAll}>
@@ -357,21 +403,28 @@ export default function App() {
           <div className="tools">
             <Glass as="label" className="search" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.02}>
               <Icon name="search" size={17}/>
-              <input ref={search} placeholder={mixer ? "搜索轨道或效果器" : library ? "搜索" + (page === "favorites" ? "收藏或工程" : "工程名称或路径") : "搜索素材或插件"}
+              <input ref={search} placeholder={mixer ? (showRoutes ? "搜索组合内的轨道" : "搜索轨道或效果器") : library ? "搜索" + (page === "favorites" ? "收藏或工程" : "工程名称或路径") : "搜索素材或插件"}
                 value={filter} onChange={e => input(e.target.value)}/>
               {filter ? <button className="icon-btn" onClick={() => input("")} title="清除搜索"><Icon name="close" size={15}/></button> : <kbd>{modifier} F</kbd>}
             </Glass>
             {mixer && <Glass className="segments" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.04}>
-              <button aria-pressed={filteringFx} disabled={!withFx} onClick={() => { setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>有效果器 <b>{withFx}</b></button>
-              <button aria-pressed={!filteringFx} onClick={() => { setFxOnly(false); scroller.current?.scrollTo(0, 0); }}>全部轨道 <b>{counts.mixer}</b></button>
+              <button aria-pressed={!showRoutes && filteringFx} disabled={!withFx} onClick={() => { setShowRoutes(false); setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>有效果器 <b>{withFx}</b></button>
+              <button aria-pressed={!showRoutes && !filteringFx} onClick={() => { setShowRoutes(false); setFxOnly(false); scroller.current?.scrollTo(0, 0); }}>全部轨道 <b>{counts.mixer}</b></button>
+              <button aria-pressed={showRoutes} onClick={() => { setShowRoutes(true); setRouteRoot(0); scroller.current?.scrollTo(0, 0); }}>路由组合 <b>{opened?.routes?.length || 0}</b></button>
+            </Glass>}
+            {page === "favorites" && <Glass className="segments fav-filters" radius={21} scale={22} frost={2}>
+              {favoriteKinds.map(([id, label]) => <button key={id} aria-pressed={favoriteKind === id}
+                onClick={() => { setFavoriteKind(id); scroller.current?.scrollTo(0, 0); }}>{label}
+                <b>{id === "all" ? stars.length : stars.filter(f => f.kind === id).length}</b></button>)}
             </Glass>}
             <div className="spacer"/>
             <small className="result-count">{q ? "匹配 " : "共 "}{resultCount} {mixer ? "条" : "项"}</small>
           </div>
           <div key={page} ref={scroller} className="scroller">
+            {mixer && showRoutes && opened?.routingWarning && <p className="route-warning">{opened.routingWarning}</p>}
             {!resultCount ? <Blank icon={q ? "search" : page === "favorites" ? "star" : mixer ? "mixer" : "all"}
               text={q ? "没有匹配的结果" : page === "favorites" ? "点素材卡片上的星标，把它收藏到这里" :
-                mixer ? "当前工程中没有可读取的混音台轨道" : "此分类下没有素材"} reset={q ? () => input("") : undefined}/> :
+                mixer ? (showRoutes ? "这个工程没有可组合的跨轨连线" : "当前工程中没有可读取的混音台轨道") : "此分类下没有素材"} reset={q ? () => input("") : undefined}/> :
               page === "projects" ? <Glass radius={25} scale={45} bevelDepth={18} frost={4} className="library-list">
                 {entries.map(p => <button className="file-row" key={p.path} title={p.path} disabled={p.missing || blocked} onClick={() => open(p.path)}>
                   <span className={"file-type" + (/\.zip$/i.test(p.name) ? " zip" : "")}>{p.name.slice(-3).toUpperCase()}</span>
@@ -382,14 +435,15 @@ export default function App() {
                   <span className="file-date">{!p.missing && date.format(p.mtime * 1000)}</span><Icon name="next" size={14}/>
                 </button>)}
               </Glass> : page === "favorites" ? <Glass radius={25} scale={45} bevelDepth={18} frost={4} className="library-list">
-                {bookmarks.map(f => <button className="file-row" key={f.path + "|" + f.key} title={f.path} disabled={blocked || !f.exists} onClick={() => open(f.path, f)}>
-                  <span className="file-type favorite"><Icon name={f.isPattern ? "notes" : "wave"} size={20}/></span>
-                  <span className="file-body"><strong className="ellipsis">{f.name}</strong><span className="ellipsis">{f.exists ? f.project : "找不到来源工程"}</span></span>
-                  <span>{f.isPattern ? "Pattern" : "通道"}</span><Icon name="next" size={14}/>
-                </button>)}
-              </Glass> : mixer ? <div className="grid inserts">
+                {bookmarks.map(f => <FavoriteRow key={f.path + "|" + f.key} item={f} api={api!} disabled={blocked}
+                  report={report} useGroup={useGroup} remove={unstar} open={item => open(item.path, item)}/>)}
+              </Glass> : mixer && showRoutes ? <div className="grid route-grid">
+                {routes.map(group => <RouteCard key={group.key} group={group} source={opened!.path}
+                  disabled={blocked} star={star} useGroup={useGroup}
+                  whole={group.key.startsWith("b") ? () => setRouteRoot(0) : undefined}/>)}
+              </div> : mixer ? <div className="grid inserts">
                 {inserts.map(item => <InsertCard key={item.number} item={item} api={api!} source={opened!.path}
-                  disabled={blocked} report={report} reveal={reveal}/>)}
+                  disabled={blocked} report={report} reveal={reveal} star={star} routes={focusRoute}/>)}
               </div> : <div className="grid clips">
                 {items.map(c => <ClipCard key={c.key} clip={c} api={api!} disabled={blocked} report={report} preview={movePreview}
                   selected={selectedKeys.has(c.key)} star={star} select={select}/>)}
@@ -402,10 +456,11 @@ export default function App() {
         <Icon name={busy ? "refresh" : notice?.kind === "warn" ? "warning" : notice?.kind === "ok" ? "check" : mixer ? "pointer" : "open"} size={15}/>
         <span className="ellipsis">{busy || notice?.text || hint}</span>
       </span>
+      {resultFolder && notice && !busy && <button className="link" onClick={() => api?.reveal(resultFolder)}>打开文件夹</button>}
       {notice && !busy && <button className="icon-btn" title="关闭提示" onClick={() => setNotice(null)}><Icon name="close" size={13}/></button>}
       <div className="spacer"/>
       {target?.needPath && <button className="pick ellipsis" onClick={pickTarget} title={target.needPath}>指定 FL 当前工程的位置</button>}
-      {mixer && <span className="foot-note">.fst &nbsp; · &nbsp; 拖放会替换目标轨道的效果链</span>}
+      {mixer && !showRoutes && <span className="foot-note">.fst &nbsp; · &nbsp; 拖放会替换目标轨道的效果链</span>}
     </footer>}
     <div className="drag-preview" ref={preview} hidden>
       <Icon name="send" size={15}/><span className="ellipsis"/>

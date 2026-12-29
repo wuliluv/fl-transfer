@@ -5,7 +5,7 @@ import Icon from "./Icon";
 import { Glass } from "./liquid/Glass";
 import NoteStrip from "./NoteStrip";
 import WaveStrip from "./WaveStrip";
-import type { ClipView, InsertView, SendResult } from "./types";
+import type { ClipView, FavoriteView, InsertView, RouteGroup, SendResult } from "./types";
 
 const palette = ["#c6ed8c", "#91c8ff", "#c0a0f8", "#ffb780", "#80dfc9", "#f6a0bf", "#ebd078"];
 const tint = (c: ClipView["color"] | undefined, index: number) => {
@@ -20,7 +20,8 @@ export type Preview = { x: number; y: number; color: string; name: string };
 type Drop = (result: SendResult) => void;
 
 /** Start exactly once, after real travel. A mouse click never creates a preset. */
-export const InsertCard = memo(function InsertCard({ item, api, source, disabled, report, reveal }: {
+export const InsertCard = memo(function InsertCard({ item, api, source, disabled, report, reveal, star, routes }: {
+  star: (key: string) => void; routes: (key: string, n: number) => void;
   item: InsertView; api: Bridge; source: string; disabled: boolean; report: Drop; reveal: (number: number) => void;
 }) {
   const press = useRef<{ x: number; y: number; id: number } | null>(null);
@@ -48,7 +49,7 @@ export const InsertCard = memo(function InsertCard({ item, api, source, disabled
       <div className="insert-head">
         <span className="track-number">{number === 0 ? "M" : two(number)}</span>
         <strong className="ellipsis">{item.label}</strong>
-        <Icon name="drag" size={19}/>
+        <span className="star-space"/>
       </div>
       <div className="slots">
         {item.slots.length ? item.slots.map((s, i) =>
@@ -65,6 +66,11 @@ export const InsertCard = memo(function InsertCard({ item, api, source, disabled
         <span>{item.channels} 个通道</span>
       </div>
     </div>
+    <button className={"icon-btn star" + (item.starred ? " starred" : "")} disabled={disabled || pulling}
+      title={item.starred ? "取消收藏单轨" : "收藏单轨预设"} aria-pressed={!!item.starred}
+      onClick={() => star("i" + number)}><Icon name="star" filled={item.starred} size={16}/></button>
+    {item.routeKey && <button className="route-chip" disabled={disabled || pulling}
+      title="查看自动提取的路由组合" onClick={() => routes(item.routeKey!, number)}><Icon name="link" size={14}/>路由</button>}
     <button className="icon-btn locate" disabled={disabled || pulling} onClick={() => reveal(number)}
       title="在文件夹中定位 .fst" aria-label={"定位 " + item.label + " 的预设文件"}><Icon name="folder" size={16}/></button>
   </Glass>;
@@ -196,3 +202,86 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
       title={clip.starred ? "取消收藏" : "收藏"} onClick={() => star(clip.key)}><Icon name="star" filled={clip.starred} size={16}/></button>
   </Glass>;
 });
+
+export type UseGroup = (path: string, key: string, saved: boolean, merge: boolean) => void;
+const kindLabel: Record<string, string> = { mixer: "混音台", routes: "路由组合", pattern: "Pattern", channel: "通道" };
+
+export function RouteCard({ group, source, disabled, star, useGroup, whole }: {
+  whole?: () => void; group: RouteGroup; source: string; disabled: boolean; star: (key: string) => void; useGroup: UseGroup;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const labels = new Map(group.numbers.map((n, i) => [n, group.tracks[i]]));
+  const links = group.links.filter(([, dest]) => dest !== 0);
+  const sidechains = links.filter(([, , level]) => level === 0).length;
+  return <Glass as="article" radius={23} scale={37} frost={2.5} className="route-card" data-route={group.key}>
+    <header>
+      <span className="route-mark"><Icon name="routes" size={20}/></span>
+      <div><strong className="ellipsis">{group.name}</strong>
+        <small>{group.tracks.length} 条轨道 · {links.length} 条跨轨连线{sidechains ? " · " + sidechains + " 条侧链" : ""}</small>
+      </div>
+      <button className={"icon-btn star" + (group.starred ? " starred" : "")} disabled={disabled}
+        aria-pressed={group.starred} title={group.starred ? "取消收藏组合" : "收藏整个路由组合"}
+        onClick={() => star(group.key)}><Icon name="star" filled={group.starred} size={17}/></button>
+    </header>
+    {whole && <button className="route-all" onClick={whole} title="连同其他输入这条总线的轨道一起查看">
+      当前轨道及下游发送 <span>查看整组 <Icon name="next" size={13}/></span></button>}
+    <div className="route-lines">
+      {(expanded ? links : links.slice(0, 4)).map(([from, to, value]) => <div key={from + "-" + to} className="route-line">
+        <span className="ellipsis" title={labels.get(from)}><small>{two(from)}</small>{labels.get(from)}</span>
+        <Icon name="arrow" size={15}/>
+        <span className="ellipsis" title={labels.get(to)}><small>{two(to)}</small>{labels.get(to)}</span>
+        {value === 0 && <em>侧链</em>}
+      </div>)}
+      {links.length > 4 && <button className="link" onClick={() => setExpanded(v => !v)}>
+        {expanded ? "收起连线" : "查看其余 " + (links.length - 4) + " 条连线"}</button>}
+    </div>
+    <div className="route-actions">
+      <button className="secondary" disabled={disabled} title="保存只包含这组路由的 .flp"
+        onClick={() => useGroup(source, group.key, false, false)}><Icon name="plus" size={16}/>新建工程</button>
+      <button className="primary" disabled={disabled} title="选取目标 .flp，在副本中追加已接线的轨道"
+        onClick={() => useGroup(source, group.key, false, true)}><Icon name="merge" size={16}/>合并到工程</button>
+    </div>
+  </Glass>;
+}
+
+export function FavoriteRow({ item, api, disabled, useGroup, remove, open, report }: {
+  item: FavoriteView; api: Bridge; disabled: boolean; useGroup: UseGroup; report: Drop;
+  remove: (f: FavoriteView) => void; open: (f: FavoriteView) => void;
+}) {
+  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const [pulling, setPulling] = useState(false);
+  const single = item.kind === "mixer", group = item.kind === "routes";
+  const locked = disabled || !item.exists || pulling;
+  const icon = single ? "mixer" : group ? "routes" : item.isPattern ? "notes" : "wave";
+  return <div className={"file-row favorite-row" + (pulling ? " pulling" : "")}>
+    <button className={"fav-body" + (single ? " draggable" : "")} disabled={locked}
+      title={single ? "按住拖到 FL 混音台的目标轨道" : group ? "在新工程中使用" : "打开收藏"}
+      onClick={() => { if (group) useGroup(item.path, item.key, true, false); else if (!single) open(item); }}
+      onPointerDown={e => {
+        if (!single || locked || e.button !== 0 || !e.isPrimary || e.pointerType === "touch") return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      }} onLostPointerCapture={() => { start.current = null; }}
+      onPointerMove={e => {
+        const p = start.current;
+        if (!p || p.id !== e.pointerId || !(e.buttons & 1) || Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) return;
+        start.current = null;
+        e.currentTarget.releasePointerCapture(p.id);
+        setPulling(true);
+        api.drag_favorite(item.path, item.key).catch(failed).then(report).finally(() => setPulling(false));
+      }}>
+      <span className="file-type favorite"><Icon name={icon} size={20}/></span>
+      <span className="file-body"><strong className="ellipsis">{item.name}</strong>
+        <span className="ellipsis">{item.exists ? item.project : "收藏文件已移动或丢失"}</span></span>
+      <span className="fav-kind">{kindLabel[item.kind] || item.kind}</span>
+      {single && <><span>拖到 FL</span><Icon name="drag" size={17}/></>}
+      {!single && !group && <Icon name="next" size={14}/>}
+    </button>
+    {group && <div className="fav-actions">
+      <button className="secondary" disabled={locked} onClick={() => useGroup(item.path, item.key, true, false)}>新建工程</button>
+      <button className="primary" disabled={locked} onClick={() => useGroup(item.path, item.key, true, true)}>合并到工程</button>
+    </div>}
+    <button className="icon-btn starred" title="取消收藏" disabled={disabled || pulling} onClick={() => remove(item)}>
+      <Icon name="star" size={16} filled/></button>
+  </div>;
+}

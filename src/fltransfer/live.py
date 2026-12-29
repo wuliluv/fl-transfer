@@ -306,6 +306,9 @@ def pattern_window(pid: int | None = None, hwnd: int | None = None,
 
 
 def _memo_path() -> Path:
+    if sys.platform == "win32":
+        from .storage import persistent
+        return persistent("targets.json")
     return Path(tempfile.gettempdir()) / "FLTransfer" / "targets.json"
 
 
@@ -329,8 +332,8 @@ def _settings_path() -> Path:
     """Choices the user made (kept apart from the scratch folder, which cleaners may empty)."""
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "FLTransfer" / "settings.json"
-    base = os.environ.get("APPDATA")
-    return (Path(base) if base else Path(tempfile.gettempdir())) / "FLTransfer" / "settings.json"
+    from .storage import persistent
+    return persistent("settings.json")
 
 
 def _settings() -> dict:
@@ -352,8 +355,8 @@ def set_setting(name: str, value) -> None:
     data = _settings()
     data[name] = value
     try:
-        _settings_path().parent.mkdir(parents=True, exist_ok=True)
-        _settings_path().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        from .storage import atomic_write
+        atomic_write(_settings_path(), json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
     except OSError:
         pass
 

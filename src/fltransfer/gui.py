@@ -437,7 +437,7 @@ class App:
         Only stat() is used, so a picker with two dozen projects opens instantly; the version and
         the pattern count are what opening a card is for.
         """
-        self._favs = favorites.load()
+        self._favs = [f for f in favorites.load() if f.kind in ("pattern", "channel")]
         paths = list(recent_projects())
         paths += [fav.path for fav in self._favs]
         if self.source:
@@ -473,13 +473,13 @@ class App:
         clip = self.clips.get(key)
         if clip is None or self.source is None:
             return
-        kind = "pattern" if clip.kind == "pattern" else "channel"
+        from . import presets
         try:
-            on = favorites.toggle(self.source.path, key, clip.name, kind)
-        except OSError as exc:
+            on = presets.toggle(self.source, key)
+        except (OSError, ValueError, FLPError) as exc:
             self.say(f"收藏没存上：{exc}", "bad")
             return
-        self._favs = favorites.load()
+        self._favs = [f for f in favorites.load() if f.kind in ("pattern", "channel")]
         if on:
             self.say(f"已收藏「{clip.name}」。“工程列表”里点它就能直接回到这里。", "ok")
         else:
@@ -491,6 +491,9 @@ class App:
         path, _, key = spec.rpartition("|")
         if not path:
             return
+        item = favorites.find(path, key)
+        if item and item.saved and item.saved.is_file():
+            path, key = str(item.saved), item.saved_key
         if not (self.source and self._same_file(self.source.path, path)):
             if not self.open(path):
                 return
@@ -718,7 +721,7 @@ class App:
         cv.delete("all")
         self.boxes = {}
         self.stars = {}
-        self._favs = favorites.load()
+        self._favs = [f for f in favorites.load() if f.kind in ("pattern", "channel")]
         width = max(cv.winfo_width(), 2 * PAD + CARD_MIN_W)
         if self.view == "projects":
             self.redraw_projects(cv, width)

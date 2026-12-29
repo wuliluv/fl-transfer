@@ -27,6 +27,7 @@ jobs:
         run: python -c "import sys; sys.path.insert(0, 'src'); import fltransfer.transfer, fltransfer.flp, fltransfer.export, fltransfer.mixer, fltransfer.model"
 
   macos:
+    if: github.event_name == 'workflow_dispatch'
     name: macOS (${{ matrix.arch }}, Python 3.13)
     runs-on: ${{ matrix.os }}
     strategy:

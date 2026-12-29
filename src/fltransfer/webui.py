@@ -15,18 +15,18 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
 from ctypes import wintypes
 from pathlib import Path
 
-from . import export, flp, live, mixer, model, native_drag, peaks
+from . import export, favorites, flp, live, mixer, model, native_drag, peaks, presets, routing
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
-from .favorites import toggle as toggle_favorite
-from .transfer import TransferError
+from .transfer import TransferError, write_new
 
 HERE = Path(__file__).resolve().parent
 
@@ -148,6 +148,7 @@ class Api:
         self._initial_error = ""
         self._window = None
         self._insert_lock = threading.Lock()
+        self._favorite_lock = threading.Lock()
 
     # ---------------------------------------------------------------- projects
     def _known(self) -> tuple[str, ...]:
@@ -237,7 +238,10 @@ class Api:
         for fav in load_favorites():
             out.append({"path": fav.path, "key": fav.key, "name": fav.name, "kind": fav.kind,
                         "project": fav.project, "isPattern": fav.is_pattern, "label": fav.label,
-                        "exists": os.path.isfile(fav.path)})
+                        "saved": bool(fav.saved and fav.saved.is_file()),
+                        "savedKey": fav.saved_key,
+                        "exists": bool((fav.saved and fav.saved.is_file()) or
+                                       (fav.kind not in ("mixer", "routes") and os.path.isfile(fav.path)))})
         return out
 
     # ------------------------------------------------------------------- project
@@ -253,7 +257,13 @@ class Api:
 
     def open(self, path: str) -> dict:
         try:
-            source = model.Source(os.path.abspath(path))
+            full = os.path.abspath(path)
+            current = self._source
+            # Re-check the actual file even for an existing library entry. Never cache a song copy.
+            if current and _project_key(current.path) == _project_key(full) and os.path.isfile(full) and not current.changed_on_disk():
+                source = current
+            else:
+                source = model.Source(full)
             opened = self._opened(source)
         except (TransferError, FLPError, OSError, zipfile.BadZipFile) as exc:
             return {"ok": False, "error": _readable(path, exc)}
@@ -269,12 +279,31 @@ class Api:
     def _opened(self, src: model.Source) -> dict:
         clips = src.clips()
         stars = load_favorites()
+        ready = presets.prepared(src)
+        # Old favorites were references. Upgrade them when the corresponding source is
+        # already loaded, without scanning unrelated projects or retaining whole songs.
+        for old in stars:
+            if old.asset or old.kind not in ("channel", "pattern") or _project_key(old.path) != _project_key(src.path):
+                continue
+            try:
+                with self._favorite_lock:
+                    existing = favorites.find(old.path, old.key)
+                    if existing and not existing.asset and any(clip.key == old.key and clip.name == old.name for clip in clips):
+                        raw, local_key = presets.clip_snapshot(src, old.key)
+                        favorites.store_copy(old.path, old.key, old.name, old.kind, raw, local_key)
+            except (FLPError, OSError, ValueError):
+                pass  # keep the working reference if the source can't be copied
+        marked = {f.key for f in stars if _project_key(f.path) == _project_key(src.path)}
         auto = {f"c{iid}" for iid, c in src.channels.items() if c["type"] == model.AUTOMATION}
         return {"ok": True, "path": src.path, "name": os.path.basename(src.path),
                 "summary": src.summary(), "channelCount": len(src.channels),
                 "patternCount": len(src.patterns),
                 "clips": [_clip(c, stars, src.path, c.key in auto) for c in clips],
-                "mixer": [_insert(i) for i in src.mixer]}
+                "mixer": [{**_insert(i), "starred": f"i{i.number}" in marked,
+                           "routeKey": ready.members.get(i.number, "")} for i in src.mixer],
+                "routes": [bundle.view(key in marked) for key, bundle in ready.groups.items()],
+                "savedBranches": [k for k in marked if k.startswith("b")],
+                "routingWarning": ready.warning}
 
     def wave(self, sample: str) -> dict | None:
         wave = peaks.read(sample, 320) if sample else None
@@ -287,15 +316,96 @@ class Api:
         return {"columns": flat, "seconds": wave.seconds}
 
     # ------------------------------------------------------------------ favorites
-    def star(self, key: str) -> bool:
-        """收藏/取消收藏一张卡片。名字和类型从卡片本身取，收藏列表里才知道它是什么。"""
-        if self._source is None:
-            return False
-        for clip in self._source.clips():
-            if clip.key == key:
-                kind = "pattern" if clip.kind == "pattern" else "channel"
-                return bool(toggle_favorite(self._source.path, key, clip.name, kind))
-        return False
+    def star(self, key: str, source_path: str = "") -> bool:
+        src = self._source
+        if not src or (source_path and src.path != source_path):
+            raise TransferError("来源工程已切换，请重试。")
+        with self._favorite_lock:
+            snapshot = getattr(src, "_opened_favorite", None)
+            if snapshot and snapshot.saved_key == key:
+                if favorites.remove(snapshot.path, snapshot.key):
+                    return False
+                favorites.store_copy(snapshot.path, snapshot.key, snapshot.name, snapshot.kind,
+                                     src.project.dump(), snapshot.saved_key)
+                return True
+            return presets.toggle(src, key)
+
+    def unstar(self, path: str, key: str) -> bool:
+        with self._favorite_lock:
+            return favorites.remove(path, key)
+
+    def open_favorite(self, path: str, key: str) -> dict:
+        item = favorites.find(path, key)
+        if not item or item.kind not in ("pattern", "channel"):
+            return {"ok": False, "error": "找不到这份收藏。"}
+        if not item.saved or not item.saved.is_file():
+            return self.open(path)
+        try:
+            src = model.Source(item.saved)
+            opened = self._opened(src)
+            opened["focusKey"] = item.saved_key
+            opened["fromFavorite"] = True
+            for clip in opened["clips"]:
+                if clip["key"] == item.saved_key:
+                    clip["starred"] = True
+            src._opened_favorite = item
+            opened["name"] = item.name + " · 收藏"
+            with self._project_lock:
+                self._source = src
+            return opened
+        except (OSError, FLPError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def drag_favorite(self, path: str, key: str) -> dict:
+        if not self._insert_lock.acquire(blocking=False):
+            return {"ok": False, "error": "请先结束上一次拖放。"}
+        try:
+            target = presets.favorite_asset(path, key, "mixer")
+            if not native_drag.drag_file(self._window, target):
+                return {"ok": False, "cancelled": True}
+            return {"ok": True, "files": [target.name]}
+        except Exception as exc:
+            return {"ok": False, "error": f"预设拖放未完成。{exc}"}
+        finally:
+            self._insert_lock.release()
+
+    def use_routes(self, path: str, key: str, saved: bool, merge: bool) -> dict:
+        """Write the already prepared group into a standalone FLP or a fresh copy of a target."""
+        import webview
+
+        try:
+            if saved:
+                asset = presets.favorite_asset(path, key, "routes")
+                raw = asset.read_bytes()
+                name = asset.stem.rsplit(" - ", 1)[0]
+            else:
+                src = self._source
+                if not src or src.path != path:
+                    raise TransferError("来源工程已切换，请重试。")
+                raw, name = presets.prepared(src).materialize(key)
+            options = {"file_types": ("FL Studio 工程 (*.flp)",)}
+            if not merge:
+                options["save_filename"] = export.safe_name(name, "Mixer") + " (routes).flp"
+            result = self._window.create_file_dialog(
+                webview.OPEN_DIALOG if merge else webview.SAVE_DIALOG, allow_multiple=False, **options)
+            if not result:
+                return {"ok": False, "cancelled": True}
+            chosen = Path(result[0] if isinstance(result, (list, tuple)) else result)
+            if merge:
+                out, mapping = routing.apply(raw, chosen)
+                count = len(mapping)
+                first = min(mapping.values())
+            else:
+                if chosen.suffix.lower() != ".flp":
+                    chosen = chosen.with_name(chosen.name + ".flp")
+                if chosen.exists():
+                    raise TransferError("已有同名工程，请换个名字保存。")
+                count = routing.Graph(flp.Project.parse(raw)).count - 2
+                first = 1
+                out = write_new(chosen, raw)
+            return {"ok": True, "path": str(out), "count": count, "first": first}
+        except (OSError, FLPError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
 
     # -------------------------------------------------------------------- sending
     @staticmethod
@@ -624,6 +734,8 @@ def run_window(api: Api, *, check=None) -> int:
     if not (dist / "index.html").is_file():
         raise FileNotFoundError(f"没有找到页面：{dist}。请在 webui 目录运行 pnpm install 和 pnpm run build。")
     served, url = serve(dist)
+    scratch = tempfile.TemporaryDirectory(prefix="FLTransfer-drag-", ignore_cleanup_errors=True)
+    export._session_root = Path(scratch.name)
     try:
         api._window = webview.create_window(
             "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
@@ -645,6 +757,8 @@ def run_window(api: Api, *, check=None) -> int:
             macos_drag.uninstall(api._window)
         served.shutdown()
         served.server_close()
+        export._session_root = None
+        scratch.cleanup()
     return 0
 
 

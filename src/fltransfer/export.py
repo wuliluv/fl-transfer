@@ -180,11 +180,16 @@ def safe_name(name: str, fallback: str) -> str:
     return name[:64].rstrip(" .") or fallback
 
 
+# The desktop host owns one temporary directory and removes it on normal exit.
+_session_root: Path | None = None
+
+
 def drag_dir(project_path) -> Path:
     """Scratch folder for files handed to FL by drag and drop."""
     path = os.path.normcase(os.path.abspath(project_path))
     key = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
-    return Path(tempfile.gettempdir()) / "FLTransfer" / "exports" / key
+    root = _session_root if _session_root else Path(tempfile.gettempdir()) / "FLTransfer" / "exports"
+    return root / key
 
 
 def _write_drag_file(project_path, name: str, raw: bytes) -> Path:
@@ -226,14 +231,17 @@ def insert_preset(p: Project, number: int) -> bytes:
     found = mixer.tracks(p)
     if not 0 <= number < len(found):
         raise TransferError(f"这个工程没有 #{number} 号混音台轨道")
-    # Keep the source color, icon, name, flags and every slot marker, including
-    # empty ones. Routing and hardware I/O after the slots belong to the project.
+    return pack_insert(p, found[number], mixer.settings(p, number))
+
+
+def pack_insert(p: Project, track, settings: bytes) -> bytes:
+    """Encode an already split strip without rescanning the mixer for every card."""
     body = []
-    for event in found[number]:
+    for event in track:
         if event.id in (235, 165, 166, 49, 154, 147):
             break
         body.append(Event(event.id, event.data))
-    body.append(Event(mixer.MIXER_TAIL, mixer.settings(p, number)))
+    body.append(Event(mixer.MIXER_TAIL, settings))
     lead = [e for e in _preamble(p) if e.id != flp.FL_VERSION_BANNER]
     return Project(FORMAT_MIXER, p.n_channels, p.ppq, lead + body).dump()
 
