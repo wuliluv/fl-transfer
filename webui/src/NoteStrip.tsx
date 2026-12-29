@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type { ClipView } from "./types";
 import { useCanvas } from "./useCanvas";
 
@@ -11,7 +11,7 @@ export default function NoteStrip({ clip, ink }: { clip: ClipView; ink: string }
     return out;
   }, [clip.notes]);
 
-  const ref = useCanvas((ctx, w, h) => {
+  const ref = useCanvas(useCallback((ctx, w, h) => {
     if (!lines.length) {
       ctx.fillStyle = "rgba(255,255,255,0.35)";
       ctx.font = "11px system-ui, sans-serif";
@@ -35,7 +35,7 @@ export default function NoteStrip({ clip, ink }: { clip: ClipView; ink: string }
       const bw = Math.max(2, (length / span) * (w - 2));
       ctx.fillRect(Math.round(x), Math.round(y), Math.max(3, bw - 1), Math.max(2, rowH - 0.5));
     }
-  });
+  }, [lines, clip.length, ink]));
 
   return <canvas ref={ref} className="note-strip" />;
 }

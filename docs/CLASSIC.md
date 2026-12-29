@@ -6,7 +6,7 @@
 
 ## 打开工程
 
-双击 `FL Transfer.bat`（或运行 `python -m fltransfer gui`），在“来源工程”里选一个保存过的 `.flp`（下拉列表是 FL 最近打开的工程，也可以把 `.flp` 拖进窗口）。来源工程不需要在 FL 里开着。
+在程序目录打开 PowerShell，运行 `& ".\FL Transfer.exe" --classic`（源码版运行 `python -m fltransfer gui`），在“来源工程”里选一个保存过的 `.flp`（下拉列表是 FL 最近打开的工程，也可以把 `.flp` 拖进窗口）。来源工程不需要在 FL 里开着。
 
 工程里的内容按 FL 播放列表里片段的样子画出来：
 
@@ -110,21 +110,27 @@ FL Studio 可以安装在任意盘。发送和拖入 Pattern 时会优先定位�
 - 拖 Pattern 卡片：一个小标签跟着鼠标，写着拖的是什么、带几个音源。鼠标到了 FL 窗口上标签变橙色，写“松开：加进这个 FL 工程”。
 - 发送时卡片显示「发送中…」。成功后变绿，状态栏显示「导入成功」。遇到问题时，状态栏会显示原因。
 
-## 打包给别人用
+## Windows 打包
 
-```
+使用 64 位 Python、Node.js、pnpm 和带简体中文语言包的 Inno Setup 6。已验证的组合为 Python 3.14、PyInstaller 6.21、pywebview 6.2、Node.js 24、pnpm 12 和 Inno Setup 6.7。首次构建需要网络。
+
+```powershell
+python -m pip install -e ".[web]" pyinstaller
+# 仅在 ISCC.exe 不在 PATH 或默认目录时指定编译器路径
+$env:ISCC = "D:\Inno Setup 6\ISCC.exe"
 python packaging/build.py
 ```
 
-生成两个文件，对方都不需要装 Python：
+构建脚本会检查 WebView2 引导程序的微软签名，执行前端类型检查与构建，再用 PyInstaller 生成无控制台的程序目录，交给 Inno Setup 打包。产物保存在 `release/` 中。
 
-- `release/FL-Transfer-Setup-<版本>.exe`：安装程序。只装给当前用户，不需要管理员权限，默认装到 `%LOCALAPPDATA%\Programs\FL Transfer`；建开始菜单和桌面快捷方式，在 Windows 的“已安装的应用”里可以卸载。`/S` 静默安装，`/D=目录` 指定位置。
-- `release/FL-Transfer-<版本>-win64.zip`：免安装版，解压后双击 `FL Transfer.exe`。
+- `FL-Transfer-Setup-<版本>-x64.exe` 为当前用户安装，默认目录为 `%LOCALAPPDATA%\Programs\FL Transfer`。
+- `FL-Transfer-<版本>-win64.zip` 可完整解压后直接运行。
+- `SHA256SUMS.txt` 提供两个分发文件的校验值。
 
-安装程序用 NSIS 制作：`build.py` 依次在 PATH、`_tools/nsis*/`、Program Files 里找 `makensis.exe`，找不到就只出压缩包。安装脚本写在 `build.py` 里。用户的设置存在 `%APPDATA%\FLTransfer\settings.json`。
+打包后的默认入口是 WebView2 窗口。可在程序目录运行以下命令检查窗口、前端资源、拖放接口和工程读取。报告不会验证 FL Studio 接收预设的结果。
 
-两个包里都带 `使用说明.txt`（来自 `packaging/USER_GUIDE.txt`）和 `第三方许可.txt`。需要本机装有 PyInstaller；图标和安装程序左侧的图由 `packaging/make_icon.py` 生成（需要 Pillow）。刚拉下来的仓库里没有 `webui/dist`，`build.py` 会自己装上依赖并构建前端（需要 Node 和 pnpm 或 npm）；两者都没有时会停下来说清楚缺什么。
+```powershell
+& ".\FL Transfer.exe" --selftest "$env:TEMP\fl-transfer-check.json" "D:\Music\Example.flp"
+```
 
-打包后的程序没有控制台，出错时记录在 `%TEMP%\FLTransfer\error.log`。`"FL Transfer.exe" --selftest 报告.json [工程.flp]` 会检查拖放库、FL 的位置和工程读取，把结果写进报告后退出。
-
-程序没有数字签名，别人第一次运行时 Windows 可能提示“已保护你的电脑”。
+Windows 图标源文件是 [icon.svg](../packaging/icon.svg)。如需重新导出 PNG 和 ICO，可在安装 `@resvg/resvg-js` 后运行 `node packaging/make_icon.cjs`。正常构建直接使用仓库中的图标。

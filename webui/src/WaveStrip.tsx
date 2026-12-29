@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Bridge } from "./api";
 import { withLimit } from "./api";
 import { useCanvas } from "./useCanvas";
@@ -18,7 +18,7 @@ export default function WaveStrip({ api, sample, ink }: { api: Bridge; sample: s
     };
   }, [api, sample]);
 
-  const ref = useCanvas((ctx, w, h) => {
+  const ref = useCanvas(useCallback((ctx, w, h) => {
     if (!columns) return;
     if (!columns.length) {
       ctx.strokeStyle = "rgba(255,255,255,0.35)";
@@ -41,7 +41,7 @@ export default function WaveStrip({ api, sample, ink }: { api: Bridge; sample: s
       const y1 = Math.max(low, high) * h + 1;
       ctx.fillRect(x, y0, Math.max(1, w / count - 0.4), Math.max(1, y1 - y0));
     }
-  });
+  }, [columns, ink]));
 
   return <canvas ref={ref} className="wave-strip" />;
 }

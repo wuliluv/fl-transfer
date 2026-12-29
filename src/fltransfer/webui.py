@@ -596,26 +596,39 @@ def _enable_file_drop(window) -> None:
     window.dom.document.on("drop", dropped)
 
 
-def main(initial: str = "") -> int:
-    try:
-        import webview
-    except ImportError:
-        print("网页窗口需要 pywebview：pip install pywebview")
-        return 1
+def run_window(api: Api, *, check=None) -> int:
+    """Launch the same window for normal startup and the packaged build smoke test."""
+    import webview
+
     dist = dist_dir()
     if not (dist / "index.html").is_file():
-        print(f"没有找到页面：{dist}\n在 webui/ 里跑 pnpm install && pnpm build")
-        return 1
+        raise FileNotFoundError(f"没有找到页面：{dist}。请在 webui 目录运行 pnpm install 和 pnpm run build。")
+    served, url = serve(dist)
+    try:
+        api._window = webview.create_window(
+            "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
+            background_color="#081b40", text_select=False, frameless=True, easy_drag=False,
+            hidden=check is not None)
+        api._window.events.loaded += lambda: _enable_file_drop(api._window)
+        icon = dist.parent / "icon.ico" if getattr(sys, "frozen", False) else HERE.parents[1] / "packaging" / "icon.ico"
+        webview.start(func=check, args=(api._window,) if check else None,
+                      gui="edgechromium" if sys.platform == "win32" else None,
+                      icon=str(icon) if sys.platform == "win32" and icon.is_file() else None,
+                      debug=bool(os.environ.get("FLTRANSFER_WEB_DEBUG")))
+    finally:
+        served.shutdown()
+        served.server_close()
+    return 0
+
+
+def main(initial: str = "") -> int:
     api = Api()
     if initial:
         api._initial_error = api.open(initial).get("error", "")
-    served, url = serve(dist)
-    api._window = webview.create_window(
-        "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
-        background_color="#081b40", text_select=False, frameless=True, easy_drag=False)
-    api._window.events.loaded += lambda: _enable_file_drop(api._window)
     try:
-        webview.start(debug=bool(os.environ.get("FLTRANSFER_WEB_DEBUG")))
-    finally:
-        served.shutdown()
-    return 0
+        return run_window(api)
+    except (ImportError, FileNotFoundError) as exc:
+        if getattr(sys, "frozen", False):
+            raise
+        print("网页窗口需要 pywebview：pip install pywebview" if isinstance(exc, ImportError) else str(exc))
+        return 1

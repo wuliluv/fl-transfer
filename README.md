@@ -2,9 +2,24 @@
 
 从一个 FL Studio 工程里挑出 **混音台效果链、Pattern、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.4.0/FL-Transfer-Setup-1.4.0-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.4.0/FL-Transfer-1.4.0-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.4.0)
+
 [安装与启动](#安装与启动) · [混音台预设](#混音台预设) · [素材与收藏](#素材与收藏) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
 
 ![混音台预设卡片，显示轨道名称、效果器链、槽位和通道数](docs/web-mixer.png)
+
+## 安装与启动
+
+| 版本 | 怎么打开 |
+| --- | --- |
+| 安装版 | 运行 `FL-Transfer-Setup-1.4.0-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
+
+两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
+
+界面使用 Microsoft Edge WebView2。安装程序只在缺少运行时时联网安装。便携版用户可以[从微软获取 WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。本版暂不支持 macOS。
+
+**v1.4.0 的界面更新**　混音台和素材卡片共用一层玻璃折射，滚动时只绘制屏幕内的卡片边缘。波形和音符缩略图接近可见区域才加载。侧栏隐藏了横向、纵向滚动条，小窗口仍可用滚轮浏览。
 
 ## 混音台预设
 
@@ -40,11 +55,9 @@
 > [!IMPORTANT]
 > 发送 Pattern 前，工具会让 FL 保存当前目标工程，再读取通道数，确保音符落在对应的音源上。新工程请先在 FL 中保存一次。拖放混音台预设不会触发这一步。
 
-## 安装与启动
+## 从源码运行
 
-本版支持 **Windows**，暂不支持 macOS。液态玻璃窗口使用 WebView2。首次从源码运行需要 Python 3.10 或更高版本、Node.js 和 pnpm。本次构建使用 Node.js 24 和 pnpm 12。
-
-在仓库根目录打开 PowerShell，依次运行以下命令。
+开发环境需要 Python 3.10 或更高版本、Node.js 和 pnpm。以下命令从仓库根目录运行。本次发布使用 Node.js 24 和 pnpm 12。
 
 ```powershell
 python -m pip install -e ".[web]"
@@ -55,9 +68,7 @@ cd ..
 python -m fltransfer web
 ```
 
-之后双击 **`FL Transfer 网页版.bat`** 即可启动，也可以直接把工程拖到这个脚本上。Git 仓库不包含 `webui/dist`，更新前端后需重新构建。
-
-想用采样试听或「Pattern 仅导入 MIDI」时，双击 `FL Transfer.bat` 打开[传统窗口](docs/CLASSIC.md)。
+源码仓库不包含 `webui/dist`，更新前端后需重新构建。需要采样试听或「Pattern 仅导入 MIDI」时，可用 `python -m fltransfer gui` 或 `"FL Transfer.exe" --classic` 打开[传统窗口](docs/CLASSIC.md)。
 
 ## 命令行
 
@@ -88,11 +99,11 @@ pnpm run typecheck
 pnpm run build
 ```
 
-[FL 文件格式笔记](docs/FORMAT.md) · [传统窗口使用与 Windows 打包](docs/CLASSIC.md) · [液态玻璃组件改动说明](webui/src/liquid/README.md)
+[FL 文件格式笔记](docs/FORMAT.md) · [传统窗口与 Windows 打包](docs/CLASSIC.md) · [液态玻璃组件改动说明](webui/src/liquid/README.md)
 
 ## 来源与许可
 
-本项目基于 [LaDoSo/fl-transfer](https://github.com/LaDoSo/fl-transfer)，按 [MIT 许可证](LICENSE) 分发。新版窗口集成了 [kucukkanat/liquid-glass](https://github.com/kucukkanat/liquid-glass) 的 React 组件与折射滤镜，见 [组件许可](webui/public/liquid-glass.LICENSE.txt) 和 [其他第三方许可](packaging/THIRD_PARTY.txt)。
+本项目基于 [LaDoSo/fl-transfer](https://github.com/LaDoSo/fl-transfer)，按 [MIT 许可证](LICENSE) 分发。新版窗口集成了 [kucukkanat/liquid-glass](https://github.com/kucukkanat/liquid-glass) 的 React 组件，并将折射计算改为共享的 WebGL 2 图层，见 [组件许可](webui/public/liquid-glass.LICENSE.txt) 和 [其他第三方许可](packaging/THIRD_PARTY.txt)。
 
 [原作者发布页](https://github.com/LaDoSo/fl-transfer/releases/latest) 和[英文分支](https://github.com/LaDoSo/fl-transfer/tree/en) 提供上游版本。使用本页展示的界面和混音台拖放功能，请按本仓库的[安装说明](#安装与启动)运行。
 

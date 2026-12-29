@@ -1,3 +1,5 @@
+import appIcon from "../../packaging/icon.png";
+
 const paths = {
   folder: "M3 5.5A1.5 1.5 0 0 1 4.5 4h5L12 7h7.5A1.5 1.5 0 0 1 21 8.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18",
   open: "M3 17V6a2 2 0 0 1 2-2h4l3 3h6a2 2 0 0 1 2 2M3 18l2.5-7H22l-2.7 8a1.5 1.5 0 0 1-1.4 1H4.5C3 20 2.7 19 3 18Z",
@@ -39,16 +41,5 @@ export default function Icon({ name, size = 18, filled = false }: { name: Symbol
 }
 
 export function Brand() {
-  return <svg width="32" height="32" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-    <defs>
-      <linearGradient id="brand" x1="0" y1="0" x2=".85" y2="1">
-        <stop stopColor="#daf8ff"/><stop offset=".37" stopColor="#66baff"/>
-        <stop offset=".76" stopColor="#2562ec"/><stop offset="1" stopColor="#6353cf"/>
-      </linearGradient>
-    </defs>
-    <rect x=".6" y=".6" width="38.8" height="38.8" rx="12" fill="url(#brand)" stroke="#ffffffb0" strokeWidth="1.2"/>
-    <path d="M1.5 23C8 15 24 20 38.5 10C39 20 28 24 23 24S6 35 2 29Z" fill="#fff" opacity=".19"/>
-    <path d="M8 17v6m5-12v18m5-15v12m5-6h9m-4.5-4.5L32 20l-4.5 4.5"
-      stroke="white" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"/>
-  </svg>;
+  return <img className="brand-icon" width="32" height="32" src={appIcon} alt="" draggable={false}/>;
 }

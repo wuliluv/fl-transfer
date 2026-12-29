@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import type { Bridge } from "./api";
 import Icon from "./Icon";
 import { Glass } from "./liquid/Glass";
@@ -20,8 +20,8 @@ export type Preview = { x: number; y: number; color: string; name: string };
 type Drop = (result: SendResult) => void;
 
 /** Start exactly once, after real travel. A mouse click never creates a preset. */
-export function InsertCard({ item, api, source, disabled, report, reveal }: {
-  item: InsertView; api: Bridge; source: string; disabled: boolean; report: Drop; reveal: () => void;
+export const InsertCard = memo(function InsertCard({ item, api, source, disabled, report, reveal }: {
+  item: InsertView; api: Bridge; source: string; disabled: boolean; report: Drop; reveal: (number: number) => void;
 }) {
   const press = useRef<{ x: number; y: number; id: number } | null>(null);
   const [pulling, setPulling] = useState(false);
@@ -65,10 +65,10 @@ export function InsertCard({ item, api, source, disabled, report, reveal }: {
         <span>{item.channels} 个通道</span>
       </div>
     </div>
-    <button className="icon-btn locate" disabled={disabled || pulling} onClick={reveal}
+    <button className="icon-btn locate" disabled={disabled || pulling} onClick={() => reveal(number)}
       title="在文件夹中定位 .fst" aria-label={"定位 " + item.label + " 的预设文件"}><Icon name="folder" size={16}/></button>
   </Glass>;
-}
+});
 
 /** Channel and Pattern drags still use the receiving project's channel count. */
 function useClipDrag(api: Bridge, clip: ClipView, color: string, report: Drop, preview: (p: Preview | null) => void) {
@@ -135,9 +135,40 @@ function useClipDrag(api: Bridge, clip: ClipView, color: string, report: Drop, p
   };
 }
 
-export function ClipCard({ clip, api, disabled, selected, select, star, report, preview }: {
+// Only request waveforms and allocate thumbnail canvases near the viewport.
+// Once a preview has loaded, keep it ready when scrolling back.
+const waiting = new WeakMap<Element, () => void>();
+const nearby = new IntersectionObserver(entries => {
+  for (const entry of entries) if (entry.isIntersecting) {
+    nearby.unobserve(entry.target);
+    waiting.get(entry.target)?.();
+    waiting.delete(entry.target);
+  }
+}, { rootMargin: "340px 0px" });
+
+const Figure = memo(function Figure({ clip, api, color }: { clip: ClipView; api: Bridge; color: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const audio = clip.kind === "audio";
+  const preview = !!clip.notes.length || (audio && !!clip.sample);
+  useEffect(() => {
+    if (!preview || ready) return;
+    const element = ref.current!;
+    waiting.set(element, () => setReady(true));
+    nearby.observe(element);
+    return () => { nearby.unobserve(element); waiting.delete(element); };
+  }, [preview, ready]);
+  return <div className="figure" ref={ref}>
+    {!preview ? <span className="placeholder ellipsis">{audio ? "未找到采样" : clip.detail}</span> :
+      ready && (clip.notes.length ?
+        <NoteStrip clip={clip} ink={color}/> :
+        <WaveStrip api={api} sample={clip.sample} ink={color}/>)}
+  </div>;
+});
+
+export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, select, star, report, preview }: {
   clip: ClipView; api: Bridge; selected: boolean; disabled: boolean;
-  select: (event: MouseEvent) => void; star: () => void; report: Drop; preview: (p: Preview | null) => void;
+  select: (key: string, multiple: boolean) => void; star: (key: string) => void; report: Drop; preview: (p: Preview | null) => void;
 }) {
   const isPattern = clip.kind === "pattern";
   const isAudio = clip.kind === "audio";
@@ -151,21 +182,17 @@ export function ClipCard({ clip, api, disabled, selected, select, star, report, 
       data-key={clip.key} style={style(color)}>
     <button className="clip-select" aria-pressed={selected} disabled={disabled || !clip.enabled}
       title={clip.enabled ? clip.name + " · " + detail : clip.whyNot}
-      onPointerDown={drag.down} onClick={e => { if (!e.detail || !drag.moved.current) select(e); }}>
+      onPointerDown={drag.down} onClick={e => { if (!e.detail || !drag.moved.current) select(clip.key, e.ctrlKey || e.shiftKey || e.metaKey); }}>
       <div className="clip-head">
         <Icon name={icon} size={16}/><span className="ellipsis">{clip.name}</span>
       </div>
-      <div className="figure">
-        {clip.notes.length > 0 ? <NoteStrip clip={clip} ink={color}/> :
-          isAudio && clip.sample ? <WaveStrip api={api} sample={clip.sample} ink={color}/> :
-          <span className="placeholder ellipsis">{isAudio ? "未找到采样" : clip.detail}</span>}
-      </div>
+      <Figure clip={clip} api={api} color={color}/>
       <div className="clip-foot">
         <span>{label}</span>
         <span className="ellipsis">{isPattern || isAudio ? detail : clip.key.slice(1).padStart(2, "0")}</span>
       </div>
     </button>
     <button className={"icon-btn star" + (clip.starred ? " starred" : "")} disabled={disabled}
-      title={clip.starred ? "取消收藏" : "收藏"} onClick={star}><Icon name="star" filled={clip.starred} size={16}/></button>
+      title={clip.starred ? "取消收藏" : "收藏"} onClick={() => star(clip.key)}><Icon name="star" filled={clip.starred} size={16}/></button>
   </Glass>;
-}
+});

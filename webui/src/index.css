@@ -36,7 +36,7 @@ kbd { font:11px/1.5 "Segoe UI",sans-serif; white-space:nowrap; letter-spacing:.1
 .app { height:100dvh; display:flex; flex-direction:column; position:relative; isolation:isolate; border:1px solid #ffffff30; text-shadow:0 1px 3px #03143850 }
 .titlebar { height:60px; flex:none; display:flex; align-items:center; padding:0 5px 0 6px }
 .brand { flex:none; padding-left:17px; width:215px; height:100%; font-weight:650; font-size:17px; letter-spacing:-.45px; gap:10px; white-space:nowrap }
-.brand svg,.title-project { pointer-events:none }
+.brand-icon,.title-project { pointer-events:none }
 .title-space { flex:1; min-width:0; height:100%; display:flex; align-items:center; padding:0 15px 0 12px }
 .title-project { font-size:13px; color:#edf5ffdd }
 .connection { font-size:12px; color:#f2f7ff; margin:0 17px 0 9px; flex:none; white-space:nowrap; gap:8px }
@@ -49,7 +49,9 @@ kbd { font:11px/1.5 "Segoe UI",sans-serif; white-space:nowrap; letter-spacing:.1
 .window-buttons button:hover { background:#ffffff25; color:white }
 .window-buttons button:last-child:hover { background:#c83e4a }
 .workspace { flex:1; min-height:0; display:flex; padding:6px 0 4px 16px }
-aside { width:202px; flex:none; padding:18px 13px 16px; overflow:auto; display:flex; flex-direction:column; scrollbar-width:thin; scrollbar-color:#ffffff42 transparent }
+aside { width:202px; flex:none; padding:18px 13px 16px; overflow-x:hidden; overflow-y:auto; display:flex; flex-direction:column; scrollbar-width:none }
+aside::-webkit-scrollbar { display:none; width:0; height:0 }
+aside.glass::before { inset:0 }
 .open-btn { margin:0 3px 21px; flex:none; height:40px; justify-content:flex-start; padding:0 15px; gap:8px }
 .open-btn kbd { margin-left:auto; color:#375181; font-weight:500 }
 nav { display:grid; gap:4px }
@@ -84,14 +86,14 @@ h1 { font-size:26px; font-weight:600; line-height:1.4; letter-spacing:-.5px }
 .segments button:hover:enabled { color:#eceef3 }
 .segments button[aria-pressed="true"] { background:#f3f9ffed; box-shadow:0 2px 8px #081a4433,inset 0 1px 2px white; color:#163766; font-weight:600 }
 .segments button[aria-pressed="true"] b { color:#44668a }
-.scroller { min-height:0; flex:1; overflow:auto; padding:5px var(--pad) 25px; scrollbar-width:thin; scrollbar-color:#ffffff4d transparent; animation:appear .24s ease-out }
-@keyframes appear { from { opacity:.55; transform:translateY(4px) } }
+.scroller { min-height:0; flex:1; overflow:auto; padding:5px var(--pad) 25px; scrollbar-width:thin; scrollbar-color:#ffffff4d transparent; animation:appear .13s ease-out }
+@keyframes appear { from { opacity:.68 } }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr)); gap:17px }
 .clip,.insert { min-width:0; display:flex; flex-direction:column }
 :is(.clip,.insert):not(.muted):hover { border-color:#ffffff83; background:#183f6c77; box-shadow:0 10px 24px #020f3838,inset 0 1px 2px #ffffff9c,inset 0 -1px 1px #ffffff52 }
 .insert.pulling,.clip.selected,.clip.selected:hover { border-color:#f4fcff; box-shadow:0 0 0 1px #e1f9ffe0,inset 0 0 20px #d6edff48,0 8px 18px #08183233; background:#2b4c7f90 }
 .preset,.clip-select { flex:1; min-width:0; display:flex; flex-direction:column; align-items:stretch; cursor:grab; text-align:left; border-radius:inherit }
-.preset:active,.clip-select:active:enabled,.dragging * { cursor:grabbing }
+.preset:active,.clip-select:active:enabled,.app:has(> .drag-preview:not([hidden])) * { cursor:grabbing }
 .preset { padding:16px 18px 0; min-height:167px }
 .insert-head,.insert-foot,.clip-head,.clip-foot,.slot { display:flex; align-items:center; min-width:0 }
 .insert-head { gap:10px; height:28px }
@@ -152,11 +154,13 @@ footer { display:flex; flex:none; gap:10px; align-items:center; padding:0 25px; 
 .pick { flex:none }
 .pick:hover { text-decoration:underline }
 .foot-note { flex:none; color:#dfecffd6 }
-.drag-preview { display:flex; align-items:center; gap:8px; max-width:270px; position:fixed; z-index:10; border:1px solid; border-radius:8px; padding:9px 13px; font-size:13px; pointer-events:none; background:#23262af7; box-shadow:0 8px 18px #0006 }
-.drop-layer { z-index:20; position:fixed; inset:12px; background:#0d3569b3; backdrop-filter:blur(25px); border:2px dashed #def2ffb3; border-radius:28px; display:flex; gap:14px; flex-direction:column; align-items:center; justify-content:center; font-size:18px; font-weight:600; color:white; pointer-events:none }
+.drag-preview[hidden] { display:none }
+.drag-preview { left:0; top:0; display:flex; align-items:center; gap:8px; max-width:270px; position:fixed; z-index:10; border:1px solid; border-radius:8px; padding:9px 13px; font-size:13px; pointer-events:none; background:#23262af7; box-shadow:0 8px 18px #0006 }
+.drop-layer { z-index:20; position:fixed; inset:12px; background:#0d3569b3; backdrop-filter:blur(4px); border:2px dashed #def2ffb3; border-radius:28px; display:flex; gap:14px; flex-direction:column; align-items:center; justify-content:center; font-size:18px; font-weight:600; color:white; pointer-events:none }
 
 /* One wallpaper behind the whole window, so moving a glass card changes its refraction. */
-.wallpaper { position:fixed; inset:0; z-index:-1; pointer-events:none; background:center / cover no-repeat url("/tide.png"); transition:filter .55s }
+.wallpaper { position:fixed; inset:0; z-index:-1; pointer-events:none; background:center / cover no-repeat url("/tide.png"); transition:filter .25s }
+.wallpaper canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 .wallpaper::after { content:""; position:absolute; inset:0; background:linear-gradient(155deg,#06133438,#09183d1a 55%,#0c11343d),linear-gradient(0deg,#020e3059,transparent 26%,transparent 86%,#09173b63) }
 .app[data-theme="1"] .wallpaper { filter:hue-rotate(64deg) saturate(.84) brightness(.91) }
 .app[data-theme="2"] .wallpaper { filter:saturate(.19) brightness(.60) }
@@ -187,7 +191,7 @@ aside.glass { background:#04194068 }
 .glass.secondary:hover:enabled { background:#e4f5ff2e }
 .glass.welcome-card { width:min(462px,92vw); display:flex; flex-direction:column; align-items:center; padding:41px 20px 34px; box-shadow:inset 0 1px 1px #ffffffaa,inset 0 -1px 2px #ffffff52,0 25px 70px #061d533b }
 .emblem { margin-bottom:19px; line-height:0; filter:drop-shadow(0 7px 13px #09205738) }
-.emblem svg { width:77px; height:77px }
+.emblem .brand-icon { width:77px; height:77px }
 @media (max-height:575px) {
   .glass.welcome-card { padding-block:25px }
   .emblem { margin-bottom:10px }

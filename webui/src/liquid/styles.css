@@ -1,9 +1,4 @@
-/* ============================================================================
-   @liquid/glass — surface + component styles
-   The refraction comes from the SVG displacement filter (backdrop-filter:url()).
-   Everything here layers the tint, bevel, specular highlight and shadows that
-   make it read as physical glass.
-   ========================================================================== */
+/* @liquid/glass — DOM tint, bevel and highlights over the shared wallpaper lens. */
 
 .glass {
   --glass-radius: 28px;
@@ -12,11 +7,7 @@
   position: relative;
   isolation: isolate;
   border-radius: var(--glass-radius);
-  /* Frost + punch-up of whatever is refracted behind the panel. The url()
-     filter (refraction) is applied inline; this adds the glassy base and is
-     the graceful fallback where url() backdrop-filters aren't supported. */
-  -webkit-backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
-  backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
+  backdrop-filter: blur(var(--glass-frost, 2px)) saturate(1.2);
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
     /* top-inner specular lip */
@@ -58,7 +49,6 @@
     rgba(255, 255, 255, 0) 42%,
     rgba(255, 255, 255, 0) 100%
   );
-  mix-blend-mode: screen;
   opacity: 0.8;
 }
 
@@ -67,14 +57,3 @@
   z-index: 2;
   display: contents;
 }
-
-/* Where url() backdrop-filters aren't supported, lean harder on plain frost. */
-@supports not ((backdrop-filter: url(#x)) or (-webkit-backdrop-filter: url(#x))) {
-  .glass {
-    -webkit-backdrop-filter: blur(16px) saturate(1.8);
-    backdrop-filter: blur(16px) saturate(1.8);
-  }
-}
-
-
-.glass-defs { position: absolute; width: 0; height: 0; pointer-events: none; }

@@ -5,6 +5,7 @@ import { ClipCard, InsertCard } from "./Cards";
 import type { Preview } from "./Cards";
 import Icon, { Brand } from "./Icon";
 import { Glass } from "./liquid/Glass";
+import { Wallpaper } from "./liquid/Wallpaper";
 import type { Symbol } from "./Icon";
 import type { ClipView, FavoriteView, OpenedProject, ProjectView, SendResult } from "./types";
 
@@ -50,7 +51,18 @@ export default function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState("");
-  const [drag, setDrag] = useState<Preview | null>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  // Move only the small floating label. Pointer events must not rerender the grid.
+  const movePreview = useCallback((drag: Preview | null) => {
+    const label = preview.current;
+    if (!label) return;
+    label.hidden = !drag;
+    if (!drag) return;
+    const text = label.lastElementChild!;
+    if (text.textContent !== drag.name) text.textContent = drag.name;
+    label.style.borderColor = drag.color;
+    label.style.transform = `translate3d(${drag.x + 16}px,${drag.y + 14}px,0)`;
+  }, []);
   const [dropping, setDropping] = useState(false);
   const [ready, setReady] = useState(false);
   const [theme, setTheme] = useState(0);
@@ -162,14 +174,14 @@ export default function App() {
     if (library) void run("正在刷新…", () => refresh(api));
     else if (opened) open(opened.path, undefined, true);
   };
-  const star = (key: string) => api && run("正在更新收藏…", async () => {
+  const star = useCallback((key: string) => api && run("正在更新收藏…", async () => {
     const starred = await api.star(key);
     setOpened(prev => prev && { ...prev, clips: prev.clips.map(c => c.key === key ? { ...c, starred } : c) });
     await refresh(api);
     say(starred ? "已加入我的收藏" : "已取消收藏", "ok");
-  });
-  const report = (result: SendResult) => {
-    setDrag(null);
+  }), [api, run, refresh, say]);
+  const report = useCallback((result: SendResult) => {
+    movePreview(null);
     if (result.cancelled) {
       if (mixer) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
       else setNotice(null);
@@ -184,14 +196,14 @@ export default function App() {
     } else {
       say((mixer ? "已拖出 " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
     }
-  };
+  }, [api, mixer, movePreview, say, warn]);
   const send = (merge: boolean) => api && selected.length && run(merge ? "正在合并到新工程…" :
     selected.some(k => k.startsWith("p")) ? "正在保存 FL 当前工程并发送 Pattern…" : "正在发送到 FL…",
     async () => report(await (merge ? api.merge(selected) : api.send(selected))));
-  const reveal = (number: number) => api && run("正在定位预设…", async () => {
+  const reveal = useCallback((number: number) => api && run("正在定位预设…", async () => {
     const r = await api.reveal_insert(number);
     say(r.ok ? "已定位 " + r.name : r.error || "找不到预设文件。", r.ok ? "ok" : "warn");
-  });
+  }), [api, run, say]);
   const exportAll = () => api && run("正在导出混音台预设…", async () => {
     const r = await api.export_inserts();
     if (!r.ok) { say(r.error || "导出失败。", "warn"); return; }
@@ -211,10 +223,17 @@ export default function App() {
   const items = useMemo(() => (opened?.clips ?? []).filter(c =>
     (page === "all" || (page === "notes" && hasNotes(c)) || (page === "plain" && plain(c)) ||
       (page === "automation" && c.automation)) && matches(q, c.name, c.detail, c.sampleName)), [opened, page, q]);
-  const withFx = opened?.mixer.filter(t => t.slots.length).length || 0;
+  const selectedKeys = useMemo(() => new Set(selected), [selected]);
+  const select = useCallback((key: string, multiple: boolean) => {
+    setSelected(was => multiple ?
+      was.includes(key) ? was.filter(k => k !== key) : [...was, key] :
+      was.length === 1 && was[0] === key ? [] : [key]);
+  }, []);
+  const withFx = useMemo(() => opened?.mixer.filter(t => t.slots.length).length || 0, [opened?.mixer]);
   const filteringFx = fxOnly && withFx > 0;
-  const inserts = (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0) &&
-    matches(q, t.number, String(t.number).padStart(2, "0"), t.label, ...t.slots.flatMap(s => [s.label, s.plugin])));
+  const inserts = useMemo(() => (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0) &&
+    matches(q, t.number, String(t.number).padStart(2, "0"), t.label, ...t.slots.flatMap(s => [s.label, s.plugin]))),
+    [opened?.mixer, filteringFx, q]);
   const entries = projects.filter(p => matches(q, p.name, p.folder));
   const bookmarks = stars.filter(f => matches(q, f.name, f.project));
   const resultCount = page === "projects" ? entries.length : page === "favorites" ? bookmarks.length : mixer ? inserts.length : items.length;
@@ -246,7 +265,7 @@ export default function App() {
       "已选择 " + selected.length + " 项 · 按 Esc 清空" : "按住卡片拖到 FL，按 Ctrl 或 Shift 点击可多选";
   const location = nav.find(n => n[0] === page)![1];
 
-  return <div className={"app" + (compact ? " compact" : "") + (drag ? " dragging" : "")} data-theme={theme}
+  return <div className={"app" + (compact ? " compact" : "")} data-theme={theme}
     onPointerMove={event => {
       if (event.buttons || event.pointerType !== "mouse") return;
       const card = (event.target as Element).closest<HTMLElement>(".clip,.insert,.welcome-card");
@@ -267,7 +286,7 @@ export default function App() {
       const files = e.dataTransfer.files;
       if (files.length !== 1 || !/\.(flp|zip)$/i.test(files[0].name)) say("请一次拖入一个 .flp 或 .zip 工程。", "warn");
     }}>
-    <div className="wallpaper" aria-hidden/>
+    <Wallpaper/>
     <header className="titlebar">
       <div className="brand pywebview-drag-region"><Brand/>FL Transfer</div>
       {!starting && ready && <button className="icon-btn panel-toggle" title={compact ? "展开侧栏" : "收起侧栏"}
@@ -366,13 +385,10 @@ export default function App() {
                 </button>)}
               </Glass> : mixer ? <div className="grid inserts">
                 {inserts.map(item => <InsertCard key={item.number} item={item} api={api!} source={opened!.path}
-                  disabled={blocked} report={report} reveal={() => reveal(item.number)}/>)}
+                  disabled={blocked} report={report} reveal={reveal}/>)}
               </div> : <div className="grid clips">
-                {items.map(c => <ClipCard key={c.key} clip={c} api={api!} disabled={blocked} report={report} preview={setDrag}
-                  selected={selected.includes(c.key)} star={() => star(c.key)}
-                  select={e => setSelected(was => e.ctrlKey || e.shiftKey || e.metaKey ?
-                    was.includes(c.key) ? was.filter(k => k !== c.key) : [...was, c.key] :
-                    was.length === 1 && was[0] === c.key ? [] : [c.key])}/>)}
+                {items.map(c => <ClipCard key={c.key} clip={c} api={api!} disabled={blocked} report={report} preview={movePreview}
+                  selected={selectedKeys.has(c.key)} star={star} select={select}/>)}
               </div>}
           </div>
         </main>
@@ -387,9 +403,9 @@ export default function App() {
       {target?.needPath && <button className="pick ellipsis" onClick={pickTarget} title={target.needPath}>指定 FL 当前工程的位置</button>}
       {mixer && <span className="foot-note">.fst &nbsp; · &nbsp; 拖放会替换目标轨道的效果链</span>}
     </footer>}
-    {drag && <div className="drag-preview" style={{ left: drag.x + 16, top: drag.y + 14, borderColor: drag.color }}>
-      <Icon name="send" size={15}/><span className="ellipsis">{drag.name}</span>
-    </div>}
+    <div className="drag-preview" ref={preview} hidden>
+      <Icon name="send" size={15}/><span className="ellipsis"/>
+    </div>
     {dropping && <div className="drop-layer"><Icon name="open" size={35}/>松开以打开工程</div>}
   </div>;
 }
