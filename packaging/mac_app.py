@@ -145,6 +145,16 @@ def exercise_routes(api, window, root: Path, fixture: Path, info: dict):
                                and routing.Graph(flp.Project.load(files[3])).edges[1] == {2: 0, 3: None}
                                and flp.Project.load(files[4]).format == 32)
         info["drag_url_count"] = check_file_urls(files)
+        # Exercise the new drag call from WKWebView itself, with no active mouse press.
+        # It must cancel without trying any alternate handoff.
+        window._fl_drag.drag = original_drag
+        window.run_js("""window._flDragResult = null;
+            window.pywebview.api.drag_asset(document.querySelector('.title-project').title, 'p1', '', false, false)
+                .then(value => { window._flDragResult = value; });""")
+        wait_for(lambda: window.evaluate_js("!!window._flDragResult"), "素材拖放接口未返回")
+        info["web_drag_cancel"] = bool(window.evaluate_js("window._flDragResult.cancelled"))
+        if not info["web_drag_cancel"]:
+            raise RuntimeError(str(window.evaluate_js("window._flDragResult")))
     finally:
         window._fl_drag.drag = original_drag
         macos_drag.project_panel = original_panel

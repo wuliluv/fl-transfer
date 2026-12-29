@@ -22,7 +22,7 @@ import zipfile
 from ctypes import wintypes
 from pathlib import Path
 
-from . import export, favorites, flp, live, mac_transfer, mixer, model, native_drag, peaks, presets, routing
+from . import export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, peaks, presets, routing
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -150,6 +150,7 @@ class Api:
         self._insert_lock = threading.Lock()
         self._favorite_lock = threading.Lock()
         self._mac_link = ""
+        self._mac_detected = ""
         self._mac_used: dict[str, tuple[int, int]] = {}
 
     # ---------------------------------------------------------------- projects
@@ -431,7 +432,6 @@ class Api:
         result = {"ok": True, "path": str(out), **details}
         if sys.platform == "darwin":
             # Show the actual output. Loading it into FL is a separate, explicit user action.
-            from . import macos
             try:
                 macos.reveal(out)
             except OSError:
@@ -465,7 +465,7 @@ class Api:
             mac_transfer.check_link(target)
         else:
             target = live.find_target(known=self._known())
-            if target.path != path or live.macos.document_path(target.pid) != path:
+            if target.path != path or macos.document_path(target.pid) != path:
                 raise TransferError("FL 当前工程已切换，请重新关联目标工程。")
             live.check_send_target(target)
         if self._mac_used.get(path) == target.stamp:
@@ -497,7 +497,7 @@ class Api:
                 return {"ok": False, "cancelled": True}
             if target:
                 self._mac_used[target.path] = target.stamp
-            elif file.suffix.lower() != ".flp" and target_path and target_path == self._mac_link:
+            elif file.suffix.lower() != ".flp" and target_path and target_path in (self._mac_link, self._mac_detected):
                 # A channel drop might append or replace a channel. Only a save can settle that.
                 try:
                     self._mac_used[target_path] = live._file_stamp(target_path)
@@ -532,7 +532,8 @@ class Api:
         except live.LiveError as exc:
             return {"running": bool(live.fl_running()), "target": None, "error": str(exc)}
         extra = {}
-        if sys.platform == "darwin" and live.macos.document_path(target.pid) == target.path:
+        if sys.platform == "darwin" and macos.document_path(target.pid) == target.path:
+            self._mac_detected = target.path
             extra = {"patternPath": target.path, "needsSave": bool(target.unsure or
                      self._mac_used.get(target.path) == target.stamp)}
         return {"running": True, **extra, "target": {"name": target.name, "channels": target.channels,
@@ -562,16 +563,18 @@ class Api:
                         live.send(file, wait=True)
                         files.append(file.name)
                     if self._mac_link:
-                        self._mac_used[self._mac_link] = live._file_stamp(self._mac_link)
+                        try:
+                            self._mac_used[self._mac_link] = live._file_stamp(self._mac_link)
+                        except OSError:
+                            pass  # the channel has already been handed to FL
                     return {"ok": True, "files": files}
-                if not live.macos.accessibility(prompt=True):
+                if not macos.accessibility(prompt=True):
                     raise live.LiveError("自动保存需要辅助功能权限。也可在 FL 按 ⌘S，点「关联目标」后拖入 Pattern。")
-            if wants_pattern and not save_first:
-                if sys.platform == "darwin" and self._mac_link:
-                    mac_transfer.check_link(mac_transfer.saved_target(self._mac_link))
-                target = live.find_target(known=self._known(), save=True)
+            if sys.platform == "darwin" and self._mac_link:
+                mac_transfer.check_link(mac_transfer.saved_target(self._mac_link))
+                target = live.find_target(path=self._mac_link, save=True)
             else:
-                target = live.find_target(known=self._known(), save=save_first)
+                target = live.find_target(known=self._known(), save=wants_pattern or save_first)
             if target.unsure:
                 return {"ok": False, "error": "FL 里这个工程的通道数不确定（有东西进了 FL 但没被记录）。"
                                                "先在 FL 里保存一次，再发送 Pattern。"}

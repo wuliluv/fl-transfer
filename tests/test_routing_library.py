@@ -127,6 +127,7 @@ class LibraryTest(unittest.TestCase):
         stack.enter_context(patch.dict(sys.modules, webview=SimpleNamespace(OPEN_DIALOG=1, SAVE_DIALOG=2)))
         self.path = self.root / "录音.flp"
         self.path.write_bytes(make_project([{0: 0, 2: 4040}, {0: None}]).dump())
+        stack.enter_context(patch.object(webui.macos, "reveal"))
         self.api = webui.Api()
         self.api._window = Mock()
 

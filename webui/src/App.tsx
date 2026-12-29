@@ -224,13 +224,14 @@ export default function App() {
       if (result.cancelled) return;
       if (!result.ok || !result.path) { say(result.error || "这组路由未能保存。", "warn"); return; }
       setResultFolder(result.path.replace(/[\\/][^\\/]+$/, ""));
-      say((mac ? "请在 Finder 打开新文件 · " : "") + "已接好 " + result.count + " 条轨道 · 从轨道 " +
+      say((mac ? "打开新文件查看 · " : "") + "已接好 " + result.count + " 条轨道 · 从轨道 " +
         result.first + " 开始 · " + result.path, "ok");
     }), [api, run, say]);
   const report = useCallback((result: SendResult) => {
     movePreview(null);
+    setResultFolder("");
     if (result.cancelled) {
-      if (mixer) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
+      if (mixer && !showRoutes) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
       else setNotice(null);
       return;
     }
@@ -241,12 +242,13 @@ export default function App() {
       say("已拖出 " + result.files?.join("、") + (result.notesOnly ? " · 仅音符，带音源请先关联目标工程" : ""), "ok");
       if (api) void api.target().then(setTarget).catch(() => {});
     } else if (result.path) {
+      setResultFolder(result.path.replace(/[\\/][^\\/]+$/, ""));
       const missing = result.missing?.length || 0;
       say("已另存为 " + result.path + (missing ? " · 缺少 " + missing + " 个采样" : ""), missing ? "warn" : "ok");
     } else {
       say((mixer || page === "favorites" ? "已拖出 " : mac ? "已交给 FL " : "已发送 ") + (result.files?.join("、") || "所选素材"), "ok");
     }
-  }, [api, mixer, page, movePreview, say, warn]);
+  }, [api, mixer, showRoutes, page, movePreview, say, warn]);
   const send = (merge: boolean) => api && selected.length && run(merge ? "正在合并到新工程…" :
     selected.some(k => k.startsWith("p")) ? "正在保存 FL 当前工程并发送 Pattern…" : "正在发送到 FL…",
     async () => report(await (merge ? api.merge(selected) : api.send(selected))));
@@ -279,9 +281,9 @@ export default function App() {
       was.includes(key) ? was.filter(k => k !== key) : [...was, key] :
       was.length === 1 && was[0] === key ? [] : [key]);
   }, []);
-  const withFx = useMemo(() => opened?.mixer.filter(t => t.slots.length).length || 0, [opened?.mixer]);
+  const withFx = useMemo(() => opened?.mixer.filter(t => t.slots.length || (mac && t.routeKey)).length || 0, [opened?.mixer]);
   const filteringFx = fxOnly && withFx > 0;
-  const inserts = useMemo(() => (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0) &&
+  const inserts = useMemo(() => (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0 || (mac && t.routeKey)) &&
     matches(q, t.number, String(t.number).padStart(2, "0"), t.label, ...t.slots.flatMap(s => [s.label, s.plugin]))),
     [opened?.mixer, filteringFx, q]);
   const entries = projects.filter(p => matches(q, p.name, p.folder));
@@ -430,7 +432,7 @@ export default function App() {
               {filter ? <button className="icon-btn" onClick={() => input("")} title="清除搜索"><Icon name="close" size={15}/></button> : <kbd>{modifier} F</kbd>}
             </Glass>
             {mixer && <Glass className="segments" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.04}>
-              <button aria-pressed={!showRoutes && filteringFx} disabled={!withFx} onClick={() => { setShowRoutes(false); setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>有效果器 <b>{withFx}</b></button>
+              <button aria-pressed={!showRoutes && filteringFx} disabled={!withFx} onClick={() => { setShowRoutes(false); setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>{mac ? "效果或路由" : "有效果器"} <b>{withFx}</b></button>
               <button aria-pressed={!showRoutes && !filteringFx} onClick={() => { setShowRoutes(false); setFxOnly(false); scroller.current?.scrollTo(0, 0); }}>全部轨道 <b>{counts.mixer}</b></button>
               <button aria-pressed={showRoutes} onClick={() => focusRoute("", 0)}>路由组合 <b>{opened?.routes?.length || 0}</b></button>
             </Glass>}
@@ -462,7 +464,7 @@ export default function App() {
                 </button>)}
               </Glass> : page === "favorites" ? <Glass radius={25} scale={45} bevelDepth={18} frost={4} className="library-list">
                 {bookmarks.map(f => <FavoriteRow key={f.path + "|" + f.key} item={f} api={api!} disabled={blocked}
-                  report={report} useGroup={useGroup} remove={unstar} open={item => open(item.path, item)}/>)}
+                  mac={mac} report={report} useGroup={useGroup} remove={unstar} open={item => open(item.path, item)}/>)}
               </Glass> : mixer && showRoutes ? <div className="grid route-grid">
                 {routes.map(group => <RouteCard key={group.key} group={group} source={opened!.path}
                   disabled={blocked} star={star} useGroup={useGroup} macApi={mac ? api! : undefined} report={report}

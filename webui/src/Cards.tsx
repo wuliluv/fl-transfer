@@ -289,21 +289,25 @@ export function RouteCard({ group, source, disabled, star, useGroup, whole, macA
   </Glass>;
 }
 
-export function FavoriteRow({ item, api, disabled, useGroup, remove, open, report }: {
+export function FavoriteRow({ item, api, disabled, useGroup, remove, open, report, mac }: {
+  mac: boolean;
   item: FavoriteView; api: Bridge; disabled: boolean; useGroup: UseGroup; report: Drop;
   remove: (f: FavoriteView) => void; open: (f: FavoriteView) => void;
 }) {
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
   const [pulling, setPulling] = useState(false);
   const single = item.kind === "mixer", group = item.kind === "routes";
+  const routeDrag = mac && group;
+  const moved = useRef(false);
   const locked = disabled || !item.exists || pulling;
   const icon = single ? "mixer" : group ? "routes" : item.isPattern ? "notes" : "wave";
   return <div className={"file-row favorite-row" + (pulling ? " pulling" : "")}>
-    <button className={"fav-body" + (single ? " draggable" : "")} disabled={locked}
-      title={single ? "按住拖到 FL 混音台的目标轨道" : group ? "在新工程中使用" : "打开收藏"}
-      onClick={() => { if (group) useGroup(item.path, item.key, true, false); else if (!single) open(item); }}
+    <button className={"fav-body" + (single || routeDrag ? " draggable" : "")} disabled={locked}
+      title={single ? "按住拖到 FL 混音台的目标轨道" : routeDrag ? "拖到 Finder 保存为独立工程，或点击选择保存位置" : group ? "在新工程中使用" : "打开收藏"}
+      onClick={e => { if (group) { if (!e.detail || !moved.current) useGroup(item.path, item.key, true, false); } else if (!single) open(item); }}
       onPointerDown={e => {
-        if (!single || locked || e.button !== 0 || !e.isPrimary || e.pointerType === "touch") return;
+        if ((!single && !routeDrag) || locked || e.button !== 0 || !e.isPrimary || e.pointerType === "touch") return;
+        moved.current = false;
         e.currentTarget.setPointerCapture(e.pointerId);
         start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
       }} onLostPointerCapture={() => { start.current = null; }}
@@ -313,7 +317,9 @@ export function FavoriteRow({ item, api, disabled, useGroup, remove, open, repor
         start.current = null;
         e.currentTarget.releasePointerCapture(p.id);
         setPulling(true);
-        api.drag_favorite(item.path, item.key).catch(failed).then(report).finally(() => setPulling(false));
+        moved.current = true;
+        const sent = routeDrag ? api.drag_asset(item.path, item.key, "", false, true) : api.drag_favorite(item.path, item.key);
+        sent.catch(failed).then(report).finally(() => setPulling(false));
       }}>
       <span className="file-type favorite"><Icon name={icon} size={20}/></span>
       <span className="file-body"><strong className="ellipsis">{item.name}</strong>

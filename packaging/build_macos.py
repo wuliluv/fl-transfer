@@ -17,6 +17,7 @@ from build import HERE, NAME, RELEASE, ROOT, WEBUI, __version__, build_webui
 
 ARCH = platform.machine()
 BUNDLE_ID = "com.wuliluv.fltransfer"
+PREVIEW = 2
 
 
 def run(*args, **kwargs):
@@ -52,7 +53,7 @@ def build(stage: Path) -> Path:
     app = stage / "dist" / f"{NAME}.app"
     plist = app / "Contents" / "Info.plist"
     info = plistlib.loads(plist.read_bytes())
-    info.update(CFBundleShortVersionString=__version__, CFBundleVersion="15002",
+    info.update(CFBundleShortVersionString=__version__, CFBundleVersion=f"{__version__.replace('.', '')}{PREVIEW:02d}",
                 CFBundleDisplayName=NAME, LSMinimumSystemVersion="14.0", NSHighResolutionCapable=True,
                 NSDocumentsFolderUsageDescription="打开你选择的 FL Studio 工程和关联采样。")
     plist.write_bytes(plistlib.dumps(info))
@@ -129,7 +130,7 @@ def main():
         payload.mkdir()
         app = app.rename(payload / app.name)
         shutil.copyfile(HERE / "USER_GUIDE_MAC.txt", payload / "macOS 使用说明.txt")
-        archive = stage / f"FL-Transfer-{__version__}-macos-{ARCH}-preview2.zip"
+        archive = stage / f"FL-Transfer-{__version__}-macos-{ARCH}-preview{PREVIEW}.zip"
         run("ditto", "-c", "-k", "--sequesterRsrc", payload, archive)
         verify_archive(archive, stage)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()

@@ -268,6 +268,14 @@ aside.glass { background:#04194068 }
 .route-line em { border-radius:9px; padding:1px 7px; color:#ffdda6; background:#e18c2821; font-size:11px; font-style:normal }
 .route-lines .link { color:#bbdeff; font-size:12px; padding:8px 0 3px }
 .route-actions { gap:9px }
+@media (max-height:700px) {
+  .route-card { gap:10px; padding:14px }
+  .route-card header { order:-3 }
+  .route-actions { order:-2 }
+  .route-card .route-file { order:1 }
+  .route-card .star { top:16px }
+  .route-focus { margin-bottom:9px }
+}
 .route-actions button { flex:1; min-width:0; height:35px; padding-inline:8px }
 .route-warning { margin:6px 0 14px; color:#ffd198; line-height:1.6; user-select:text }
 .route-focus,.target-link,.target-link > button { display:flex; align-items:center; gap:7px; min-width:0 }

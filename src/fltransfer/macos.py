@@ -121,6 +121,8 @@ def _document_path(window) -> str | None:
     if window is None:
         return None
     value = _attribute(window, "AXDocument")
+    if isinstance(value, NSURL) and value.isFileURL():
+        value = value.path()
     if not value or not isinstance(value, str):
         return None
     if value.startswith("file:"):

@@ -5,7 +5,7 @@ import os
 import struct
 from pathlib import Path
 
-from . import export, flp, live, model
+from . import export, flp, live, macos, model
 from .transfer import TransferError
 
 
@@ -91,7 +91,7 @@ def check_link(target: live.Target) -> None:
     if not windows:
         return  # Exporting to Finder also works with FL closed.
     window = windows[0]
-    doc = live.macos.document_path(window[1])
+    doc = macos.document_path(window[1])
     title = live.title_project(window[2])
     if doc or (title and os.path.isabs(title)):
         if not os.path.samefile(doc or title, target.path):
