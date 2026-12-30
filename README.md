@@ -2,7 +2,7 @@
 
 从一个 FL Studio 工程里挑出 **混音台效果链、路由组合、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.5/FL-Transfer-Setup-1.5.5-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.5/FL-Transfer-1.5.5-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.5)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.6/FL-Transfer-Setup-1.5.6-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.6/FL-Transfer-1.5.6-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.6)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
@@ -12,22 +12,20 @@
 
 ## 安装与启动
 
-**Windows 从 v1.5.5 起支持一键更新。** 安装版和便携版均可在原目录升级，设置和收藏会保留。
-
-当前主分支的 **Windows 1.5.6** 新增路由助手自动连接和自动化缩略图。页面顶部的 1.5.5 下载包还需手动配置路由助手。
+**Windows 1.5.6** 会自动连接路由助手，自动化卡片也能预览曲线和控制点数量。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.5-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.6-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
 
 点击标题栏的图钉可切换**窗口置顶**。置顶、玻璃配色和侧栏折叠状态保存在软件目录的 `Data/settings.json`，下次启动自动恢复。
 
 启动时会自动检查 GitHub 正式版，点击标题栏版本号也能手动检查。点「更新」后，程序会下载安装包、校验 SHA-256、覆盖安装并自动重启。下载过程中可以取消。请先完成正在进行的传输。
 
-从 GitHub 发布的 1.5.3 或 1.5.4 升级时，请先[手动安装一次 1.5.5](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.5/FL-Transfer-Setup-1.5.5-x64.exe)，便携版用户可将新版 ZIP 解压到原目录。后续版本即可在应用内更新。
+**使用 1.5.5 的用户可直接在应用内更新。** 从更早的版本升级时，请[下载 1.5.6 安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.6/FL-Transfer-Setup-1.5.6-x64.exe)覆盖原目录，便携版用户可将新版 ZIP 完整解压到原目录。保留 `Data` 文件夹即可沿用设置、工程库和收藏。
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
 
