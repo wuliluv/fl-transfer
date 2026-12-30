@@ -66,7 +66,9 @@ class InstallTests(unittest.TestCase):
         self.assertEqual([c.args[0].full_url for c in self.get.call_args_list],
                          [f"{updates.RELEASES}/download/{self.tag}/{s}" for s in ("SHA256SUMS.txt", self.filename)])
         argv = self.launch.call_args.args[0]
-        self.assertIn(f"/DIR={self.root}", argv)
+        # GitHub's Windows runners use an 8.3 alias for the temp folder.
+        target = next(a[5:] for a in argv if a.startswith("/DIR="))
+        self.assertTrue(Path(target).samefile(self.root))
         self.assertIn("/NORESTART", argv)
         self.assertIn("/NOCLOSEAPPLICATIONS", argv)
         self.assertNotIn("/FLPORTABLE=1", argv)
