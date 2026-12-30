@@ -44,7 +44,7 @@ function Blank({ icon, text, reset }: { icon: Symbol; text: string; reset?: () =
     {reset && <button className="link" onClick={reset}>清除搜索</button>}</div>;
 }
 
-function RouteHelper({ api }: { api: Bridge }) {
+function RouteHelper({ api, running }: { api: Bridge; running: boolean }) {
   const [state, setState] = useState<Awaited<ReturnType<Bridge["route_status"]>>>();
   const [checking, setChecking] = useState(false);
   const check = useCallback(async (install = false) => {
@@ -60,16 +60,18 @@ function RouteHelper({ api }: { api: Bridge }) {
     } finally { setChecking(false); }
   }, [api]);
   useEffect(() => { void check(); }, [check]);
+  const waiting = state?.installed && !running;
+  const connected = running && state?.connected;
   return <div className="route-helper">
     <div>
-      <span className={"route-led" + (state?.connected ? " ready" : "")}/>
-      <strong>{checking ? "正在检查路由助手…" : state?.connected ? "路由助手已连接" :
+      <span className={"route-led" + (connected ? " ready" : "")}/>
+      <strong>{checking ? "正在检查路由助手…" : waiting ? "等待 FL Studio 启动" : connected ? "路由助手已连接" :
         state?.installed ? "等待 FL 启用助手" : "首次拖放需要路由助手"}</strong>
       <span>从落点起会替换连续轨道，请拖到第一条空轨，避开 Master。</span>
-      {!state?.connected && <button disabled={checking} className="secondary" onClick={() => void check(!state?.installed)}>
+      {!connected && !waiting && <button disabled={checking} className="secondary" onClick={() => void check(!state?.installed)}>
         {state?.installed ? "重新检测" : "安装路由助手"}</button>}
     </div>
-    {state && !state.connected && <p>{state.error && state.error + " "}
+    {state && !waiting && !connected && <p>{state.error && state.error + " "}
       {state.installed ? "在 FL 中按 F10，重新扫描 MIDI 设备。选一个空闲输入，打开 Enable，控制器类型选 FL Transfer Routes。没有空闲输入时，可用 loopMIDI 新建 FL Transfer 端口。" :
         "助手使用 FL 自带的 MIDI 脚本功能，无需 MCP。安装不会改动其他控制器。"}</p>}
   </div>;
@@ -493,8 +495,11 @@ export default function App() {
             <small className="result-count">{q ? "匹配 " : "共 "}{resultCount} {mixer ? "条" : "项"}</small>
           </div>
           <div key={mixer ? (showRoutes ? "routes" + routeRoot : "inserts") : page} ref={scroller} className="scroller">
-            {!mac && api && ((mixer && showRoutes && !!routes.length) ||
-              (page === "favorites" && bookmarks.some(f => f.kind === "routes"))) && <RouteHelper api={api}/>}
+            {/* Recheck when FL starts, exits or changes process. A normal target poll must not interrupt a drag. */}
+            {!mac && api && target && ((mixer && showRoutes && !!routes.length) ||
+              (page === "favorites" && bookmarks.some(f => f.kind === "routes"))) &&
+              <RouteHelper key={target.running ? target.target?.pid ?? "running" : "offline"}
+                api={api} running={target.running}/>}
             {mixer && opened?.routingWarning && <p className="route-warning" role="alert">{opened.routingWarning}</p>}
             {mixer && showRoutes && !!routeRoot && <div className="route-focus">
               <span className="ellipsis">轨道 {routeRoot} · {opened?.mixer[routeRoot]?.label}</span>

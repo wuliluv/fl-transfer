@@ -71,7 +71,9 @@
 3. 只打开一个目标 FL 窗口，按 `F9` 打开混音台。根据卡片标出的轨数准备连续空轨，按住卡片拖到第一条空轨。例如把 4 轨组合拖到 Insert 8，就会使用 Insert 8–11。**这几条轨道原有的效果链和发送会被替换，请避开 Master 和已有内容的轨道。**
 4. 看到起始轨道、跨轨连线数和侧链数后，检查效果链，再自行保存目标工程。助手不自动保存目标文件。若接收不完整，请先检查并撤销已导入的部分，再重试。`Ctrl + L` 可查看日志。
 
-路由直拖使用 [FL 的 MIDI 脚本接口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)，已在 Windows 的 FL Studio 2026 上分项验证多轨预设、连线、侧链及保存重开。不同 FL 版本和第三方插件的实际拖放效果可能不同，首次使用建议先在空白工程试拖。单轨 `.fst` 拖放无需安装助手。
+**Windows 实测**　使用 v1.5.2 发布版，将 Drum mix 组合直接拖到 FL Studio 2026（26.2.2.5885）的第 8 轨。保存后退出 FL，重开再保存。第 8–14 轨的 11 个效果器、11 条跨轨连线（含 2 条侧链）、发送量和 224 个轨道参数均与来源一致。Master 和其他轨道未改变。
+
+路由直拖使用 [FL 的 MIDI 脚本接口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)。本次实拖使用接入已有控制器的助手和 FL 自带效果器。独立助手另做了连线和保存重开测试。其他 FL 版本与第三方插件的表现还需验证。单轨 `.fst` 拖放无需安装助手。
 
 助手位于 FL 用户数据目录的 `Settings/Hardware/FLTransfer/device_FLTransfer.py`。如需移除，先在 MIDI 设置中取消该输入的控制器分配，再删除该脚本。安装助手不会修改其他控制器或自行更改 MIDI 分配。
 
