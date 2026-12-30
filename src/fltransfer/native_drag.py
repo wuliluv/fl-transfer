@@ -11,7 +11,32 @@ def _held() -> bool:
     return bool(user.GetAsyncKeyState(1) & 0x8000) and not user.GetAsyncKeyState(0x1B) & 0x8000
 
 
-def drag_file(window, path: Path) -> bool:
+def over_mixer(pid: int) -> bool:
+    """Accept docked or detached FL mixers, never the playlist or a different FL."""
+    from ctypes import wintypes
+
+    user = ctypes.WinDLL("user32")
+    point = wintypes.POINT()
+    if not user.GetCursorPos(ctypes.byref(point)):
+        return False
+    user.WindowFromPoint.argtypes = (wintypes.POINT,)
+    user.WindowFromPoint.restype = wintypes.HWND
+    user.GetParent.argtypes = (wintypes.HWND,)
+    user.GetParent.restype = wintypes.HWND
+    hwnd = user.WindowFromPoint(point)
+    name = ctypes.create_unicode_buffer(128)
+    owner = wintypes.DWORD()
+    while hwnd:
+        user.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(owner))
+        if owner.value != pid:
+            return False
+        if user.GetClassNameW(wintypes.HWND(hwnd), name, len(name)) and name.value == "TFXForm":
+            return True
+        hwnd = user.GetParent(hwnd)
+    return False
+
+
+def drag_file(window, path: Path, *, allow_drop=None) -> bool:
     """Run OLE on the window's STA while the original mouse gesture is still held.
 
     pywebview dispatches API calls on Python workers. Starting a second drag loop on
@@ -37,8 +62,19 @@ def drag_file(window, path: Path) -> bool:
         data.SetFileDropList(files)
         if not _held():
             return  # Released or cancelled while preparing a large preset.
-        effect = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Link)
-        accepted = int(effect) != 0
+        def guard(_sender, event):
+            if not event.EscapePressed and not (event.KeyState & 1):
+                from System.Windows.Forms import DragAction
+                event.Action = DragAction.Drop if allow_drop() else DragAction.Cancel
+
+        if allow_drop is not None:
+            form.QueryContinueDrag += guard
+        try:
+            effect = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Link)
+            accepted = int(effect) != 0
+        finally:
+            if allow_drop is not None:
+                form.QueryContinueDrag -= guard
 
     form.Invoke(Action(start))
     return accepted

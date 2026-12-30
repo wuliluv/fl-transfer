@@ -60,7 +60,7 @@ def web_selftest(report: str, project: str | None) -> int:
     """Exercise the packaged WebView2, Python bridge, resources and file-drop host."""
     import time
     import tempfile
-    from fltransfer import __version__, diagnostics, model, storage, webui
+    from fltransfer import __version__, diagnostics, model, route_bridge, storage, webui
 
     info = {"ok": False, "version": __version__, "frozen": bool(getattr(sys, "frozen", False))}
 
@@ -74,6 +74,8 @@ def web_selftest(report: str, project: str | None) -> int:
                     name: document.querySelector(".title-project")?.textContent || "",
                     bridge: typeof window.pywebview?.api?.drag_insert === "function",
                     pattern_drag: window.pywebview?.api?.drag_begin?.length === 3,
+                    route_drag: window.pywebview?.api?.drag_routes?.length === 3 &&
+                        typeof window.pywebview?.api?.install_route_helper === "function",
                     automation_drag: window.pywebview?.api?.drag_automation?.length === 2,
                     cards: document.querySelectorAll(".clip").length,
                     engine: navigator.userAgent,
@@ -87,6 +89,9 @@ def web_selftest(report: str, project: str | None) -> int:
                 time.sleep(.1)
             info.update(view or {})
             info["native_drag"] = hasattr(window.native, "DoDragDrop")
+            source = route_bridge.controller_source(storage.directory())
+            compile(source, route_bridge.DEVICE, "exec")
+            info["route_helper"] = source.startswith(route_bridge.SIGNATURE)
             window.evaluate_js('document.querySelector(".log-toggle")?.click()')
             for _ in range(50):
                 if window.evaluate_js('!!document.querySelector("dialog[open] .log-entry")'):
@@ -94,7 +99,7 @@ def web_selftest(report: str, project: str | None) -> int:
                     break
                 time.sleep(.1)
             info["ok"] = (all(info.get(k) for k in ("ready", "icon", "bridge", "wallpaper", "native_drag",
-                                                    "pattern_drag", "automation_drag", "logs"))
+                                                    "pattern_drag", "automation_drag", "route_drag", "route_helper", "logs"))
                           and "Edg/" in info.get("engine", "") and not info.get("error")
                           and (not project or info.get("name") == Path(project).name))
         except Exception:

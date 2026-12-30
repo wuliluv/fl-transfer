@@ -65,6 +65,7 @@ export interface FavoriteView {
   exists: boolean;
   saved?: boolean;
   savedKey?: string;
+  routeCount?: number;
 }
 
 export interface OpenedProject {
@@ -97,6 +98,11 @@ export interface SendResult {
   needPath?: string;
   files?: string[];
   native?: boolean;
+  route?: boolean;
+  first?: number;
+  count?: number;
+  links?: number;
+  sidechains?: number;
   notesOnly?: boolean;
   path?: string;
   channels?: number;

@@ -84,7 +84,7 @@ h1 { font-size:26px; font-weight:600; line-height:1.4; letter-spacing:-.5px }
 .segments { display:inline-flex; gap:2px; padding:4px; height:40px }
 .segments button { padding:0 14px; color:#e6f1ff; font-size:13px; border-radius:18px; gap:7px }
 .segments b { font-weight:500; font-variant-numeric:tabular-nums; opacity:.8 }
-.segments button:hover:enabled { color:#eceef3 }
+.segments button:hover:enabled:not([aria-pressed="true"]) { color:#eceef3 }
 .segments button[aria-pressed="true"] { background:#f3f9ffed; box-shadow:0 2px 8px #081a4433,inset 0 1px 2px white; color:#163766; font-weight:600 }
 .segments button[aria-pressed="true"] b { color:#44668a }
 .scroller { min-height:0; flex:1; overflow:auto; padding:5px var(--pad) 25px; scrollbar-width:thin; scrollbar-color:#ffffff4d transparent; animation:appear .13s ease-out }
@@ -268,6 +268,17 @@ aside.glass { background:#04194068 }
 .route-line em { border-radius:9px; padding:1px 7px; color:#ffdda6; background:#e18c2821; font-size:11px; font-style:normal }
 .route-lines .link { color:#bbdeff; font-size:12px; padding:8px 0 3px }
 .route-actions { gap:9px }
+.live-route,.live-route .route-drop { cursor:grab; touch-action:none; user-select:none }
+.live-route .route-drop { width:100%; height:37px; justify-content:center; gap:7px }
+.live-route:active,.live-route .route-drop:active,.live-route.native-pulling { cursor:grabbing }
+.route-helper { margin:0 2px 14px; padding:11px 15px; background:#061a3838; border:1px solid #d4f3ff20; border-radius:17px; font-size:12px }
+.route-helper > div { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap }
+.route-helper strong { font-size:13px; font-weight:600 }
+.route-helper div > span:last-of-type { color:#d3e4fa; flex:1; min-width:min(245px,100%) }
+.route-helper button { min-height:30px; font-size:12px; padding-inline:13px }
+.route-helper p { margin:8px 0 1px; line-height:1.7; color:#c5dbf7; user-select:text }
+.route-led { width:7px; height:7px; background:#ffc174; border-radius:50% }
+.route-led.ready { background:#75f4c6; box-shadow:0 0 7px #67edb755 }
 @media (max-height:700px) {
   .route-card { gap:10px; padding:14px }
   .route-card header { order:-3 }
@@ -314,7 +325,8 @@ aside.glass { background:#04194068 }
   .fav-filters b { display:none }
 }
 @media (max-width:900px) {
-  .tools:has(.segments) kbd,.favorite-row .fav-kind { display:none }
+  .tools:has(.segments) kbd,.favorite-row .fav-kind:not(.route-size) { display:none }
+  .favorite-row .route-size { font-size:11px; white-space:nowrap }
   .segments button { padding-inline:9px; font-size:12px; gap:4px }
   .fav-filters button { padding-inline:8px }
   .insert:has(.route-chip) .occupancy { gap:2px }

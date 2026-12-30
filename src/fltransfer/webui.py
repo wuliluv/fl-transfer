@@ -13,6 +13,7 @@ import functools
 import http.server
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, peaks, presets, routing
+from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, peaks, presets, route_bridge, routing
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -235,6 +236,7 @@ class Api:
                         "project": fav.project, "isPattern": fav.is_pattern, "label": fav.label,
                         "saved": bool(fav.saved and fav.saved.is_file()),
                         "savedKey": fav.saved_key,
+                        "routeCount": route_bridge.saved_count(fav.saved) if fav.kind == "routes" and fav.saved else None,
                         "exists": bool((fav.saved and fav.saved.is_file()) or
                                        (fav.kind not in ("mixer", "routes") and os.path.isfile(fav.path)))})
         return out
@@ -381,6 +383,80 @@ class Api:
         if not src or src.path != path:
             raise TransferError("来源工程已切换，请重试。")
         return presets.prepared(src).materialize(key)
+
+    def route_status(self) -> dict:
+        """Probe only on entering the routes view or an explicit refresh."""
+        installed = False
+        try:
+            installed = bool(route_bridge.installed())
+            if not installed:
+                return {"installed": False, "connected": False}
+            with self._insert_lock:
+                _, pid, _ = live.pattern_window()
+                return {"installed": True, "connected": route_bridge.connected(pid)}
+        except (OSError, live.LiveError, FLPError) as exc:
+            return {"installed": installed, "connected": False, "error": str(exc)}
+
+    @diagnostics.action("路由", "安装独立路由助手")
+    def install_route_helper(self) -> dict:
+        if sys.platform != "win32":
+            return {"ok": False, "error": "路由直拖目前支持 Windows。"}
+        try:
+            with self._insert_lock:
+                path = route_bridge.install()
+            return {"ok": True, "path": str(path)}
+        except (OSError, FLPError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @diagnostics.action("路由", "拖入 FL 混音台")
+    def drag_routes(self, path: str, key: str, saved: bool) -> dict:
+        if sys.platform != "win32":
+            return {"ok": False, "error": "路由直拖目前支持 Windows。"}
+        if not self._insert_lock.acquire(blocking=False):
+            return {"ok": False, "error": "请先结束上一次拖放。"}
+        try:
+            if not self._send_lock.acquire(blocking=False):
+                return {"ok": False, "error": "请先等待 FL 完成本次发送。"}
+            try:
+                return self._drag_routes(path, key, saved)
+            finally:
+                self._send_lock.release()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        finally:
+            self._insert_lock.release()
+
+    def _drag_routes(self, path: str, key: str, saved: bool) -> dict:
+        hwnd, pid, _ = live.pattern_window()
+        raw, name = self._route_asset(path, key, saved)
+        token = secrets.token_hex(6)
+        payload, tracks = route_bridge.bundle(raw, token)
+        diagnostics.write("路由", f"{name} · {len(tracks)} 轨 · {'收藏' if saved else key} · FL {pid}")
+        with route_bridge.request(pid, token, tracks) as folder:
+            live.pattern_window(pid, hwnd)
+            if not saved and (self._source is None or self._source.path != path):
+                return {"ok": False, "cancelled": True}
+            # Only FL's actual mixer drop target may receive a bundle. In particular,
+            # passing this file to FL64.exe would replace Master, even on a saved song.
+            target = export._write_drag_file(path, f"FT{token}-1.fst", payload)
+            try:
+                accepted = native_drag.drag_file(self._window, target,
+                                                 allow_drop=lambda: native_drag.over_mixer(pid))
+                reply = route_bridge.wait(folder, pid, token, 15 if accepted else 0.35)
+            finally:
+                try:
+                    target.unlink(missing_ok=True)
+                    target.parent.rmdir()
+                except OSError:
+                    pass  # A locked file is removed with the other session exports.
+            if not reply:
+                if not accepted:
+                    return {"ok": False, "cancelled": True, "route": True}
+                raise TransferError("FL 未确认整组落点。请检查是否有足够的连续空轨，若只导入了部分轨道，请先撤销。")
+            live.mark_unsure()
+            diagnostics.write("路由", f"已确认轨道 {reply['first']} 起 · {reply['count']} 轨 · "
+                              f"{reply['links']} 条跨轨连线 · {reply['sidechains']} 条侧链")
+            return {k: reply[k] for k in ("ok", "first", "count", "links", "sidechains")} | {"route": True}
 
     def _choose_flp(self, *, filename: str = "", directory: str = "", title: str = "") -> Path | None:
         if sys.platform == "darwin":

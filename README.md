@@ -1,8 +1,8 @@
 # FL Transfer
 
-从一个 FL Studio 工程里挑出 **混音台效果链、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
+从一个 FL Studio 工程里挑出 **混音台效果链、路由组合、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.1/FL-Transfer-Setup-1.5.1-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.1/FL-Transfer-1.5.1-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.1)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.2/FL-Transfer-Setup-1.5.2-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.2/FL-Transfer-1.5.2-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.2)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
@@ -12,13 +12,13 @@
 
 ## 安装与启动
 
-**Windows v1.5.1** 改进了 Pattern 拖放和目标工程识别，自动化可直接拖到通道机架。按 `Ctrl + L` 可以查看操作日志。
+**Windows v1.5.2** 新增[路由直拖](#路由组合)。从组合卡片或收藏库一次拖入多条轨道，助手按落点重建发送和侧链。单轨预设、Pattern 和自动化仍可独立使用。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.1-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.2-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
@@ -60,23 +60,34 @@
 
 打开来源工程就能在「混音台」里看到识别出的路由。比如一条 Snare 同时发送到混响和鼓组总线，混响又连到鼓组总线。点 Snare 卡片上的「路由」，会带上这三条轨道、它们的效果器和对应的发送量。
 
-![Snare、混响返回和鼓组总线的三条连线](docs/web-routes.png)
+![Windows 路由组合，显示鼓组和贝斯的连线、侧链与所需空轨数](docs/web-routes.png)
 
 - **只取一条信号路径**时，点轨道上的「路由」，查看这条轨道及其下游发送。点「查看整组」可包含共用总线的其他输入轨。
 - **复用整组**时，切到「路由组合」。每组按跨轨连线自动归类，共用的返回轨只保留一次。连接到 Master 的普通轨道不会因此全被归为一组。
-- **新建工程**会生成一份已接线的 `.flp`。**合并到工程**会将整组追加到目标工程的副本，按新轨道编号重建连接，并保留目标工程的原有轨道和 Master。请先保存目标工程，再选择磁盘上的 `.flp`。
+### Windows 直拖
+
+1. 首次使用，在「混音台 → 路由组合」点 **安装路由助手**。助手是随软件提供的 FL MIDI 控制器脚本，无需安装 MCP。已经显示「路由助手已连接」可跳到第 3 步。
+2. 在 FL 里按 `F10`，进入 [MIDI 设置](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/envsettings_midi.htm)，重新扫描设备。选一个空闲的 Input，打开 **Enable**，将 Controller type 设为 **FL Transfer Routes**。没有空闲输入时，可先用 loopMIDI 创建并保持运行一个名为 `FL Transfer` 的端口。回到软件点「重新检测」。
+3. 只打开一个目标 FL 窗口，按 `F9` 打开混音台。根据卡片标出的轨数准备连续空轨，按住卡片拖到第一条空轨。例如把 4 轨组合拖到 Insert 8，就会使用 Insert 8–11。**这几条轨道原有的效果链和发送会被替换，请避开 Master 和已有内容的轨道。**
+4. 看到起始轨道、跨轨连线数和侧链数后，检查效果链，再自行保存目标工程。助手不自动保存目标文件。若接收不完整，请先检查并撤销已导入的部分，再重试。`Ctrl + L` 可查看日志。
+
+路由直拖使用 [FL 的 MIDI 脚本接口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)，已在 Windows 的 FL Studio 2026 上分项验证多轨预设、连线、侧链及保存重开。不同 FL 版本和第三方插件的实际拖放效果可能不同，首次使用建议先在空白工程试拖。单轨 `.fst` 拖放无需安装助手。
+
+助手位于 FL 用户数据目录的 `Settings/Hardware/FLTransfer/device_FLTransfer.py`。如需移除，先在 MIDI 设置中取消该输入的控制器分配，再删除该脚本。安装助手不会修改其他控制器或自行更改 MIDI 分配。
+
+### macOS 预览版的路由
 
 **Mac 路由检查**　把[无音频测试工程](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-Route-Check.flp)拖入 FL Transfer，「混音台 → 路由组合」应显示 **Drum Bus** 和 **Bass Bus** 两组。点 Snare 的「路由」，应能看到 Snare、Room 和 Drum Bus。Mac 版的「效果或路由」也会显示只参与发送、没有效果器的轨道。
 
 在 Mac 上，新建或合并后 Finder 会选中输出文件。请在 FL 里打开这份新文件查看连线。也可将组合卡片上的「拖到 Finder 保存为 .flp」拖到桌面，得到独立工程。要追加到已有工程，请点「合并到工程」。
 
-路由组合保留发送开关、发送量和零发送量的侧链。合并目标需采用新版 FL 的可扩展混音台格式，版本至少与来源相同，混音轨总数不能超过 500。遇到旧格式时，请先用新版 FL 另存目标工程。组合不包含来源的 Master 效果链、播放列表、自动化或声卡输入输出。
+路由组合保留发送开关、发送量和零发送量的侧链。Mac 合并目标需采用新版 FL 的可扩展混音台格式，版本至少与来源相同，混音轨总数不能超过 500。遇到旧格式时，请先用新版 FL 另存目标工程。组合不包含来源的 Master 效果链、播放列表、自动化或声卡输入输出。
 
 ## 素材与收藏
 
 ![本地收藏库，按混音台、路由组合、Pattern 和通道筛选](docs/web-favorites.png)
 
-点混音台卡片上的星标保存单轨，点组合页面的星标保存整组。在「我的收藏」里可直接拖出单轨，或用收藏的组合新建、合并工程。Pattern 和通道也可以从收藏打开。使用第三方效果器和采样时，目标电脑仍需安装兼容插件并能访问外部采样。
+点混音台卡片上的星标保存单轨，点组合页面的星标保存整组。在「我的收藏」里可直接拖出单轨。Windows 还可以按住已收藏的路由组合，直接拖到 FL 的连续空轨上。Pattern 和通道也可以从收藏打开。使用第三方效果器和采样时，目标电脑仍需安装兼容插件并能访问外部采样。
 
 工程库只记录工程路径，打开前会检查原文件。同一工程反复打开不会生成工程副本。收藏会单独存入数据目录下的 `收藏/` 文件夹。常规拖放产生的临时文件会在正常退出时清理。
 
@@ -166,7 +177,7 @@ python -m fltransfer copy --from "A.flp" --to "B.flp" --pattern "#1" --map "Seru
 
 默认输出为 `B (transfer).flp`，重名时自动编号。合并要求来源工程为 FL 20 或更新版本、目标工程为 FL 24 或更新版本，且来源版本不高于目标版本。`--keep-routing` 仅保留通道指向的混音台轨道编号。
 
-**当前限制**　合并 Pattern 和通道时不包含混音台效果链，请从「混音台」单独拖入预设或合并路由组合。暂不支持迁移播放列表编排和 Pattern 内的事件自动化。
+**当前限制**　合并 Pattern 和通道时不包含混音台效果链，请从「混音台」单独拖入预设或复用路由组合。暂不支持迁移播放列表编排和 Pattern 内的事件自动化。
 
 ## 开发与测试
 

@@ -242,16 +242,20 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
 export type UseGroup = (path: string, key: string, saved: boolean, merge: boolean) => void;
 const kindLabel: Record<string, string> = { mixer: "混音台", routes: "路由组合", pattern: "Pattern", channel: "通道" };
 
-export function RouteCard({ group, source, disabled, star, useGroup, whole, macApi, report }: {
-  macApi?: Bridge; report: Drop;
+export function RouteCard({ group, source, disabled, star, useGroup, whole, api, mac, report }: {
+  api: Bridge; mac: boolean; report: Drop;
   whole?: () => void; group: RouteGroup; source: string; disabled: boolean; star: (key: string) => void; useGroup: UseGroup;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const native = useNativeDrag(() => macApi!.drag_asset(source, group.key, "", false, false), report);
+  const native = useNativeDrag(() => mac ? api.drag_asset(source, group.key, "", false, false) :
+    api.drag_routes(source, group.key, false), report);
   const labels = new Map(group.numbers.map((n, i) => [n, group.tracks[i]]));
   const links = group.links.filter(([, dest]) => dest !== 0);
   const sidechains = links.filter(([, , level]) => level === 0).length;
-  return <Glass as="article" radius={23} scale={37} frost={2.5} className="route-card" data-route={group.key}>
+  return <Glass as="article" radius={23} scale={37} frost={2.5} className={"route-card" + (!mac && !disabled ? " live-route" : "")} data-route={group.key}
+    {...(!mac && !disabled ? { ...native.bind, onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+      if (!(e.target as Element).closest("button:not(.route-drop)")) native.bind.onPointerDown(e);
+    } } : {})}>
     <header>
       <span className="route-mark"><Icon name="routes" size={20}/></span>
       <div><strong className="ellipsis">{group.name}</strong>
@@ -273,16 +277,18 @@ export function RouteCard({ group, source, disabled, star, useGroup, whole, macA
       {links.length > 4 && <button className="link" onClick={() => setExpanded(v => !v)}>
         {expanded ? "收起连线" : "查看其余 " + (links.length - 4) + " 条连线"}</button>}
     </div>
-    {macApi && <button className="route-file" disabled={disabled} {...native.bind}
+    {mac ? <><button className="route-file" disabled={disabled} {...native.bind}
       title="按住拖到 Finder，生成独立工程。要加入现有工程，请用下方的合并按钮。"
       onClick={e => { if (!e.detail || !native.moved.current) useGroup(source, group.key, false, false); }}>
-      <Icon name="export" size={15}/>拖到 Finder 保存为 .flp</button>}
+      <Icon name="export" size={15}/>拖到 Finder 保存为 .flp</button>
     <div className="route-actions">
       <button className="secondary" disabled={disabled} title="保存只包含这组路由的 .flp"
         onClick={() => useGroup(source, group.key, false, false)}><Icon name="plus" size={16}/>新建工程</button>
       <button className="primary" disabled={disabled} title="选取目标 .flp，在副本中追加已接线的轨道"
         onClick={() => useGroup(source, group.key, false, true)}><Icon name="merge" size={16}/>合并到工程</button>
-    </div>
+    </div></> : <button className="route-drop primary" disabled={disabled}
+      title={"从落点起替换连续 " + group.tracks.length + " 条轨道，请避开 Master"}>
+      <Icon name="drag" size={17}/>拖入 FL 混音台 · {group.tracks.length} 轨</button>}
   </Glass>;
 }
 
@@ -294,16 +300,16 @@ export function FavoriteRow({ item, api, disabled, useGroup, remove, open, repor
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
   const [pulling, setPulling] = useState(false);
   const single = item.kind === "mixer", group = item.kind === "routes";
-  const routeDrag = mac && group;
+  const draggable = single || group;
   const moved = useRef(false);
   const locked = disabled || !item.exists || pulling;
   const icon = single ? "mixer" : group ? "routes" : item.isPattern ? "notes" : "wave";
   return <div className={"file-row favorite-row" + (pulling ? " pulling" : "")}>
-    <button className={"fav-body" + (single || routeDrag ? " draggable" : "")} disabled={locked}
-      title={single ? "按住拖到 FL 混音台的目标轨道" : routeDrag ? "拖到 Finder 保存为独立工程，或点击选择保存位置" : group ? "在新工程中使用" : "打开收藏"}
-      onClick={e => { if (group) { if (!e.detail || !moved.current) useGroup(item.path, item.key, true, false); } else if (!single) open(item); }}
+    <button className={"fav-body" + (draggable ? " draggable" : "")} disabled={locked}
+      title={single ? "按住拖到 FL 混音台的目标轨道" : group ? mac ? "拖到 Finder 保存为独立工程，或点击选择保存位置" : "拖到 FL 混音台的连续空轨上" : "打开收藏"}
+      onClick={e => { if (group) { if (mac && (!e.detail || !moved.current)) useGroup(item.path, item.key, true, false); } else if (!single) open(item); }}
       onPointerDown={e => {
-        if ((!single && !routeDrag) || locked || e.button !== 0 || !e.isPrimary || e.pointerType === "touch") return;
+        if (!draggable || locked || e.button !== 0 || !e.isPrimary || e.pointerType === "touch") return;
         moved.current = false;
         e.currentTarget.setPointerCapture(e.pointerId);
         start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
@@ -315,17 +321,18 @@ export function FavoriteRow({ item, api, disabled, useGroup, remove, open, repor
         e.currentTarget.releasePointerCapture(p.id);
         setPulling(true);
         moved.current = true;
-        const sent = routeDrag ? api.drag_asset(item.path, item.key, "", false, true) : api.drag_favorite(item.path, item.key);
+        const sent = single ? api.drag_favorite(item.path, item.key) : mac ?
+          api.drag_asset(item.path, item.key, "", false, true) : api.drag_routes(item.path, item.key, true);
         sent.catch(failed).then(report).finally(() => setPulling(false));
       }}>
       <span className="file-type favorite"><Icon name={icon} size={20}/></span>
       <span className="file-body"><strong className="ellipsis">{item.name}</strong>
         <span className="ellipsis">{item.exists ? item.project : "收藏文件已移动或丢失"}</span></span>
-      <span className="fav-kind">{kindLabel[item.kind] || item.kind}</span>
-      {single && <><span>拖到 FL</span><Icon name="drag" size={17}/></>}
+      <span className={"fav-kind" + (group && !mac ? " route-size" : "")}>{kindLabel[item.kind] || item.kind}{group && item.routeCount ? " · " + item.routeCount + " 轨" : ""}</span>
+      {(single || (group && !mac)) && <><span>拖到 FL</span><Icon name="drag" size={17}/></>}
       {!single && !group && <Icon name="next" size={14}/>}
     </button>
-    {group && <div className="fav-actions">
+    {group && mac && <div className="fav-actions">
       <button className="secondary" disabled={locked} onClick={() => useGroup(item.path, item.key, true, false)}>新建工程</button>
       <button className="primary" disabled={locked} onClick={() => useGroup(item.path, item.key, true, true)}>合并到工程</button>
     </div>}

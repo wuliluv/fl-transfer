@@ -113,6 +113,7 @@ def build_program(stage: Path) -> Path:
         "--paths", str(ROOT / "src"),
         "--add-data", f"{ICON}{os.pathsep}.",
         "--add-data", f"{WEBUI / 'dist'}{os.pathsep}webui",
+        "--add-data", f"{ROOT / 'src/fltransfer/device_FLTransfer.py'}{os.pathsep}fltransfer",
         "--distpath", str(stage), "--workpath", str(stage / "work"), "--specpath", str(spec),
     ]
     for module in ("numpy", "PIL", "pytest", "scipy", "torch", "IPython", "pandas", "matplotlib", "PyQt5",

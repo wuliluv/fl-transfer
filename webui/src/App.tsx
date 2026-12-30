@@ -44,6 +44,37 @@ function Blank({ icon, text, reset }: { icon: Symbol; text: string; reset?: () =
     {reset && <button className="link" onClick={reset}>清除搜索</button>}</div>;
 }
 
+function RouteHelper({ api }: { api: Bridge }) {
+  const [state, setState] = useState<Awaited<ReturnType<Bridge["route_status"]>>>();
+  const [checking, setChecking] = useState(false);
+  const check = useCallback(async (install = false) => {
+    setChecking(true);
+    try {
+      if (install) {
+        const result = await api.install_route_helper();
+        if (!result.ok) { setState({ installed: false, connected: false, error: result.error }); return; }
+      }
+      setState(await api.route_status());
+    } catch (e) {
+      setState({ installed: false, connected: false, error: String(e) });
+    } finally { setChecking(false); }
+  }, [api]);
+  useEffect(() => { void check(); }, [check]);
+  return <div className="route-helper">
+    <div>
+      <span className={"route-led" + (state?.connected ? " ready" : "")}/>
+      <strong>{checking ? "正在检查路由助手…" : state?.connected ? "路由助手已连接" :
+        state?.installed ? "等待 FL 启用助手" : "首次拖放需要路由助手"}</strong>
+      <span>从落点起会替换连续轨道，请拖到第一条空轨，避开 Master。</span>
+      {!state?.connected && <button disabled={checking} className="secondary" onClick={() => void check(!state?.installed)}>
+        {state?.installed ? "重新检测" : "安装路由助手"}</button>}
+    </div>
+    {state && !state.connected && <p>{state.error && state.error + " "}
+      {state.installed ? "在 FL 中按 F10，重新扫描 MIDI 设备。选一个空闲输入，打开 Enable，控制器类型选 FL Transfer Routes。没有空闲输入时，可用 loopMIDI 新建 FL Transfer 端口。" :
+        "助手使用 FL 自带的 MIDI 脚本功能，无需 MCP。安装不会改动其他控制器。"}</p>}
+  </div>;
+}
+
 export default function App() {
   const [api, setApi] = useState<Bridge | null>(null);
   const [opened, setOpened] = useState<OpenedProject | null>(null);
@@ -233,7 +264,8 @@ export default function App() {
     movePreview(null);
     setResultFolder("");
     if (result.cancelled) {
-      if (mixer && !showRoutes) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
+      if (result.route) say("未放入路由组合，请按住卡片拖到 FL 混音台的连续空轨上。");
+      else if (mixer && !showRoutes) say("未放入预设，可重试或点卡片右下角的文件夹图标定位 .fst");
       else if (!mac && result.native) say("未放入自动化。请拖到 FL 的通道机架，或选中后点「发送到 FL」。");
       else setNotice(null);
       return;
@@ -241,6 +273,9 @@ export default function App() {
     if (!result.ok) {
       say(result.error || "本次操作没有完成。", "warn");
       if (result.needPath && api) void api.target().then(setTarget).catch(warn);
+    } else if (result.route) {
+      say("已从轨道 " + result.first + " 起接好 " + result.count + " 轨 · " + result.links +
+        " 条跨轨连线" + (result.sidechains ? " · " + result.sidechains + " 条侧链" : ""), "ok");
     } else if (result.native) {
       say("已拖出 " + result.files?.join("、") + (result.notesOnly ? " · 仅音符，带音源请先关联目标工程" : ""), "ok");
       if (api) void api.target().then(setTarget).catch(() => {});
@@ -284,9 +319,9 @@ export default function App() {
       was.includes(key) ? was.filter(k => k !== key) : [...was, key] :
       was.length === 1 && was[0] === key ? [] : [key]);
   }, []);
-  const withFx = useMemo(() => opened?.mixer.filter(t => t.slots.length || (mac && t.routeKey)).length || 0, [opened?.mixer]);
+  const withFx = useMemo(() => opened?.mixer.filter(t => t.slots.length || t.routeKey).length || 0, [opened?.mixer]);
   const filteringFx = fxOnly && withFx > 0;
-  const inserts = useMemo(() => (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0 || (mac && t.routeKey)) &&
+  const inserts = useMemo(() => (opened?.mixer || []).filter(t => (!filteringFx || t.slots.length > 0 || t.routeKey) &&
     matches(q, t.number, String(t.number).padStart(2, "0"), t.label, ...t.slots.flatMap(s => [s.label, s.plugin]))),
     [opened?.mixer, filteringFx, q]);
   const entries = projects.filter(p => matches(q, p.name, p.folder));
@@ -445,7 +480,7 @@ export default function App() {
               {filter ? <button className="icon-btn" onClick={() => input("")} title="清除搜索"><Icon name="close" size={15}/></button> : <kbd>{modifier} F</kbd>}
             </Glass>
             {mixer && <Glass className="segments" radius={21} scale={24} bevelDepth={9} frost={2} tint={0.04}>
-              <button aria-pressed={!showRoutes && filteringFx} disabled={!withFx} onClick={() => { setShowRoutes(false); setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>{mac ? "效果或路由" : "有效果器"} <b>{withFx}</b></button>
+              <button aria-pressed={!showRoutes && filteringFx} disabled={!withFx} onClick={() => { setShowRoutes(false); setFxOnly(true); scroller.current?.scrollTo(0, 0); }}>效果或路由 <b>{withFx}</b></button>
               <button aria-pressed={!showRoutes && !filteringFx} onClick={() => { setShowRoutes(false); setFxOnly(false); scroller.current?.scrollTo(0, 0); }}>全部轨道 <b>{counts.mixer}</b></button>
               <button aria-pressed={showRoutes} onClick={() => focusRoute("", 0)}>路由组合 <b>{opened?.routes?.length || 0}</b></button>
             </Glass>}
@@ -458,6 +493,8 @@ export default function App() {
             <small className="result-count">{q ? "匹配 " : "共 "}{resultCount} {mixer ? "条" : "项"}</small>
           </div>
           <div key={mixer ? (showRoutes ? "routes" + routeRoot : "inserts") : page} ref={scroller} className="scroller">
+            {!mac && api && ((mixer && showRoutes && !!routes.length) ||
+              (page === "favorites" && bookmarks.some(f => f.kind === "routes"))) && <RouteHelper api={api}/>}
             {mixer && opened?.routingWarning && <p className="route-warning" role="alert">{opened.routingWarning}</p>}
             {mixer && showRoutes && !!routeRoot && <div className="route-focus">
               <span className="ellipsis">轨道 {routeRoot} · {opened?.mixer[routeRoot]?.label}</span>
@@ -480,7 +517,7 @@ export default function App() {
                   mac={mac} report={report} useGroup={useGroup} remove={unstar} open={item => open(item.path, item)}/>)}
               </Glass> : mixer && showRoutes ? <div className="grid route-grid">
                 {routes.map(group => <RouteCard key={group.key} group={group} source={opened!.path}
-                  disabled={blocked} star={star} useGroup={useGroup} macApi={mac ? api! : undefined} report={report}
+                  disabled={blocked} star={star} useGroup={useGroup} api={api!} mac={mac} report={report}
                   whole={group.key.startsWith("b") ? () => setRouteRoot(0) : undefined}/>)}
               </div> : mixer ? <div className="grid inserts">
                 {inserts.map(item => <InsertCard key={item.number} item={item} api={api!} source={opened!.path}
