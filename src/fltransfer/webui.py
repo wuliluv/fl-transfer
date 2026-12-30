@@ -22,7 +22,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, peaks, presets, route_bridge, routing
+from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, presets, route_bridge, routing, samples
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -261,6 +261,8 @@ class Api:
             # Re-check the actual file even for an existing library entry. Never cache a song copy.
             if current and _project_key(current.path) == _project_key(full) and os.path.isfile(full) and not current.changed_on_disk():
                 source = current
+                # The user may have restored a missing sample without changing the FLP.
+                export.clear_sample_index(os.path.dirname(full))
             else:
                 source = model.Source(full)
             opened = self._opened(source)
@@ -276,7 +278,7 @@ class Api:
         return opened
 
     def _opened(self, src: model.Source) -> dict:
-        clips = src.clips()
+        clips = src.clips(web=True)
         stars = load_favorites()
         ready = presets.prepared(src)
         # Old favorites were references. Upgrade them when the corresponding source is
@@ -304,8 +306,13 @@ class Api:
                 "savedBranches": [k for k in marked if k.startswith("b")],
                 "routingWarning": ready.warning}
 
+    def _audio(self, url: str) -> samples.Audio | None:
+        source = self._source
+        return source.previews.urls.get(url) if source and source.previews else None
+
     def wave(self, sample: str) -> dict | None:
-        wave = peaks.read(sample, 320) if sample else None
+        audio = self._audio(sample)
+        wave = audio.waveform() if audio else None
         if wave is None:
             return None
         flat: list[float] = []
@@ -1044,13 +1051,27 @@ def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: boo
     return {"key": clip.key, "kind": clip.kind, "name": clip.name, "detail": clip.detail,
             "color": list(clip.color) if clip.color else None, "enabled": clip.enabled,
             "whyNot": clip.why_not, "notes": flat, "length": clip.length, "automation": automation,
-            "sample": clip.sample, "sampleName": clip.sample_name, "starred": starred,
+            "sample": clip.sample, "sampleName": clip.sample_name, "sampleReason": clip.sample_reason,
+            "sampleOriginal": clip.sample_original,
+            "starred": starred,
             "noteChannels": len(clip.channels)}
 
 
-def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, str]:
+def serve(directory: Path, api: Api | None = None) -> tuple[http.server.ThreadingHTTPServer, str]:
     """Serve the built page on 127.0.0.1 so ES modules load (file:// would be blocked)."""
     class StaticPage(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith(samples.PREFIX):
+                samples.serve_audio(self, api._audio(self.path) if api else None)
+            else:
+                super().do_GET()
+
+        def do_HEAD(self):
+            if self.path.startswith(samples.PREFIX):
+                samples.serve_audio(self, api._audio(self.path) if api else None)
+            else:
+                super().do_HEAD()
+
         def log_message(self, *args):
             pass
 
@@ -1081,7 +1102,7 @@ def run_window(api: Api, *, check=None) -> int:
     dist = dist_dir()
     if not (dist / "index.html").is_file():
         raise FileNotFoundError(f"没有找到页面：{dist}。请在 webui 目录运行 pnpm install 和 pnpm run build。")
-    served, url = serve(dist)
+    served, url = serve(dist, api)
     scratch = tempfile.TemporaryDirectory(prefix="FLTransfer-drag-", ignore_cleanup_errors=True)
     export._session_root = Path(scratch.name)
     try:

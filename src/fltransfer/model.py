@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import export, flp, mixer
+from . import export, flp, mixer, samples
 from .flp import Project
 from .transfer import (AUDIO_CLIP, AUTOMATION, PLUGIN, SAMPLER, Layout, Transfer, TransferError,
                        default_output, pattern_channel_order)
@@ -38,8 +38,10 @@ class Clip:
     notes: tuple = ()           # pattern: (position, length, key, channel iid) in ticks
     length: int = 0             # pattern: ticks, rounded up to a whole bar
     channels: tuple = ()        # pattern: (iid, name) of every channel it plays
-    sample: str = ""            # audio: file found on disk, "" when missing
+    sample: str = ""            # disk path (classic) or preview URL (web)
     sample_name: str = ""       # audio: file name stored in the project
+    sample_reason: str = ""     # preview unavailable, independent of transfer eligibility
+    sample_original: str = ""
 
 
 class Source:
@@ -68,6 +70,7 @@ class Source:
         self.layout, self.mtime, self._stamp = layout, stat.st_mtime, stamp
         self.mixer = mixer.read(project, channels)
         self._prepared = None
+        self.previews: samples.Previews | None = None
         export.clear_sample_index()
 
     def changed_on_disk(self) -> bool:
@@ -111,7 +114,7 @@ class Source:
                     out.append(Row(f"p{num}c{iid}", f"p{num}", self._cname(iid), f"{counts.get(iid, 0)} 个音符", True))
         return out
 
-    def clips(self) -> list[Clip]:
+    def clips(self, *, web: bool = False) -> list[Clip]:
         """Patterns first, then sample channels, then instruments: what the window shows."""
         rows = {r.key: r for r in self.rows()}
         out: list[Clip] = []
@@ -130,10 +133,17 @@ class Source:
             r = rows[f"c{iid}"]
             kind = c["type"]
             if kind in (SAMPLER, AUDIO_CLIP) and c["sample"]:
-                found = export.sample_file(self.project, self.path, iid)
+                if web:
+                    if self.previews is None:
+                        self.previews = samples.Previews(self.path)
+                    sample, reason = self.previews.resolve(r.key, c["sample"])
+                else:
+                    found = export.sample_file(self.project, self.path, iid)
+                    sample, reason = str(found) if found else "", ""
                 stored = c["sample"].replace(chr(92), "/").rsplit("/", 1)[-1]
                 out.append(Clip(r.key, "audio", r.name, KIND_LABEL[kind], c.get("color"), True, "",
-                                sample=str(found) if found else "", sample_name=stored))
+                                sample=sample, sample_name=stored, sample_reason=reason,
+                                sample_original=c["sample"] if reason else ""))
             elif kind in (SAMPLER, PLUGIN, AUTOMATION):
                 if kind == PLUGIN:
                     detail = c["internal"] or "插件"

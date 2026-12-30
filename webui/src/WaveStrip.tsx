@@ -3,19 +3,55 @@ import type { Bridge } from "./api";
 import { withLimit } from "./api";
 import { useCanvas } from "./useCanvas";
 
+// For compressed formats use the WebView's decoder at a low preview rate.
+// Large files can still stream on click without buffering a complete decode here.
+async function decodedPeaks(url: string, signal: AbortSignal) {
+  if (!url.startsWith("/__audio/")) return [];
+  const response = await fetch(url, { signal });
+  const bytes = Number(response.headers.get("Content-Length"));
+  if (!response.ok || !bytes || bytes > 64 * 1024 * 1024) {
+    await response.body?.cancel();
+    return [];
+  }
+  const data = await response.arrayBuffer();
+  if (signal.aborted) return [];
+  const context = new OfflineAudioContext(1, 1, 8000);
+  const buffer = await context.decodeAudioData(data);
+  const count = Math.min(320, buffer.length);
+  const result = new Array<number>(2 * count).fill(0);
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const samples = buffer.getChannelData(ch);
+    for (let i = 0; i < count; i++) {
+      const end = Math.floor((i + 1) * samples.length / count);
+      let low = result[2 * i], high = result[2 * i + 1];
+      for (let j = Math.floor(i * samples.length / count); j < end; j++) {
+        low = Math.min(low, samples[j]);
+        high = Math.max(high, samples[j]);
+      }
+      result[2 * i] = low;
+      result[2 * i + 1] = high;
+    }
+  }
+  return result;
+}
+
 /** Peak columns from the Python side, drawn as a filled waveform. */
 export default function WaveStrip({ api, sample, ink }: { api: Bridge; sample: string; ink: string }) {
   const [columns, setColumns] = useState<number[] | null>(null);
 
   useEffect(() => {
-    let alive = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     setColumns(null);
-    withLimit(() => alive ? api.wave(sample) : Promise.resolve(null)).catch(() => null).then((wave) => {
-      if (alive) setColumns(wave ? wave.columns : []);
+    withLimit(async () => {
+      if (signal.aborted) return [];
+      const wave = await api.wave(sample);
+      if (signal.aborted) return [];
+      return wave?.columns ?? decodedPeaks(sample, signal);
+    }).catch(() => []).then(peaks => {
+      if (!signal.aborted) setColumns(peaks);
     });
-    return () => {
-      alive = false;
-    };
+    return () => controller.abort();
   }, [api, sample]);
 
   const ref = useCanvas(useCallback((ctx, w, h) => {

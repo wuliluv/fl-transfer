@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "./api";
+import { useAudition } from "./useAudition";
 import LogViewer from "./LogViewer";
 import type { Bridge } from "./api";
 import { ClipCard, FavoriteRow, InsertCard, RouteCard } from "./Cards";
@@ -372,6 +373,7 @@ export default function App() {
   const items = useMemo(() => (opened?.clips ?? []).filter(c =>
     (page === "all" || (page === "notes" && hasNotes(c)) || (page === "plain" && plain(c)) ||
       (page === "automation" && c.automation)) && matches(q, c.name, c.detail, c.sampleName)), [opened, page, q]);
+  const { playing, toggle, stop } = useAudition(items, page === "all", warn);
   const selectedKeys = useMemo(() => new Set(selected), [selected]);
   const select = useCallback((key: string, multiple: boolean) => {
     setSelected(was => multiple ?
@@ -406,6 +408,7 @@ export default function App() {
       if (ctrl && e.key.toLowerCase() === "o") { e.preventDefault(); if (!blocked) open(); }
       if (ctrl && e.key.toLowerCase() === "f") { e.preventDefault(); search.current?.select(); }
       if (e.key === "Escape") {
+        stop();
         if (filter) input("");
         else { setSelected([]); setNotice(null); search.current?.blur(); }
       }
@@ -415,7 +418,7 @@ export default function App() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [api, showLogs, blocked, filter, items, library, mixer, open]);
+  }, [api, showLogs, blocked, filter, items, library, mixer, open, stop]);
 
   const navItem = ([id, title, icon]: typeof nav[number]) =>
     <button key={id} className="nav-item" aria-current={id === page ? "page" : undefined}
@@ -592,6 +595,8 @@ export default function App() {
               </div> : <div className="grid clips">
                 {items.map(c => <ClipCard key={c.key} clip={c} api={api!} disabled={blocked} report={report} preview={movePreview}
                   source={opened!.path} macTarget={mac ? target?.patternPath || "" : undefined}
+                  audition={page === "all" && c.kind === "audio" && c.sample ? toggle : undefined}
+                  playing={playing?.url === c.sample ? playing.audio : undefined}
                   selected={selectedKeys.has(c.key)} star={star} select={select}/>)}
               </div>}
           </div>

@@ -23,6 +23,8 @@ export interface ClipView {
   automation: boolean;
   sample: string;
   sampleName: string;
+  sampleReason?: string;
+  sampleOriginal?: string;
   starred: boolean;
 }
 

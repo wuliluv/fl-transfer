@@ -399,13 +399,19 @@ def sample_file(p: Project, project_path, iid: int, *, reject_ambiguous: bool = 
     raw = chans[iid]["sample"]
     if not raw:
         return None
-    path = expand_fl_path(raw)
     home = os.path.dirname(os.path.abspath(project_path))
-    if not os.path.isabs(path) and not re.match(r"^[A-Za-z]:", path):
-        path = os.path.join(home, path)
+    path = sample_path(home, raw)
     if os.path.isfile(path):
         return Path(path)
     return _find_nearby(home, raw, reject_ambiguous=reject_ambiguous)
+
+
+def sample_path(home: str, raw: str) -> str:
+    """Resolve FL variables and project-relative paths without guessing by filename."""
+    path = expand_fl_path(raw)
+    if not os.path.isabs(path) and not re.match(r"^[A-Za-z]:", path):
+        return os.path.join(home, path)
+    return path
 
 
 _nearby: dict[str, dict[str, list[Path]]] = {}

@@ -4,6 +4,7 @@ from __future__ import annotations
 import struct
 import sys
 from array import array
+from contextlib import nullcontext
 
 PCM, FLOAT, EXTENSIBLE = 1, 3, 0xFFFE
 MAX_BYTES = 400 * 1024 * 1024
@@ -31,10 +32,10 @@ def _chunks(fh):
         fh.seek(size + (size & 1), 1)
 
 
-def read(path, columns: int = 400) -> Wave | None:
+def read(path, columns: int = 400, *, file_size: int | None = None) -> Wave | None:
     """Return the outline of a WAV file, or None when the file is not a WAV this module can read."""
     try:
-        with open(path, "rb") as fh:
+        with (nullcontext(path) if file_size is not None else open(path, "rb")) as fh:
             fmt = data = None
             for tag, size, pos in _chunks(fh):
                 if tag == b"fmt ":
@@ -51,35 +52,37 @@ def read(path, columns: int = 400) -> Wave | None:
                 kind = struct.unpack("<H", fmt[24:26])[0]
             code = {(PCM, 8): "B", (PCM, 16): "h", (PCM, 24): None, (PCM, 32): "i",
                     (FLOAT, 32): "f", (FLOAT, 64): "d"}.get((kind, bits), "?")
-            if code == "?" or nch < 1 or block < 1 or rate < 1:
+            if code == "?" or nch < 1 or block != nch * (bits // 8) or rate < 1:
                 return None
             pos, size = data
-            fh.seek(0, 2)
-            size = min(size, fh.tell() - pos, MAX_BYTES)
+            if file_size is None:
+                fh.seek(0, 2)
+                file_size = fh.tell()
+            size = min(size, file_size - pos, MAX_BYTES)
             frames = size // block
             if frames < 1:
                 return Wave([], 0.0, nch, rate, bits)
             fh.seek(pos)
-            raw = fh.read(frames * block)
+            # Read consecutive columns directly. A long clip in a ZIP should not
+            # require a full decompressed copy followed by a second sample array.
+            count = max(1, min(columns, frames))
+            out = []
+            offset = 128 if code == "B" else 0
+            full = {"B": 128.0, "h": 32768.0, "i": 2147483648.0, None: 128.0}.get(code, 1.0)
+            for i in range(count):
+                chunk = ((i + 1) * frames // count - i * frames // count) * block
+                raw = fh.read(chunk)
+                if len(raw) != chunk:
+                    return None
+                if code is None:  # 24-bit PCM: the high byte suffices for an outline.
+                    samples = array("b", raw[2::3])
+                else:
+                    samples = array(code)
+                    samples.frombytes(raw)
+                    if sys.byteorder == "big":
+                        samples.byteswap()
+                lo, hi = (min(samples) - offset) / full, (max(samples) - offset) / full
+                out.append((max(-1.0, lo), min(1.0, hi)))
+            return Wave(out, frames / rate, nch, rate, bits)
     except OSError:
         return None
-    frames = len(raw) // block
-    if code is None:                        # 24 bit: the top byte of every sample is enough for a preview
-        samples = array("b", raw[2::3])
-        full = 128.0
-    else:
-        samples = array(code)
-        samples.frombytes(raw[:frames * block])
-        if sys.byteorder == "big":
-            samples.byteswap()
-        full = {"B": 128.0, "h": 32768.0, "i": 2147483648.0}.get(code, 1.0)
-    offset = 128 if code == "B" else 0
-    columns = max(1, min(columns, frames))
-    out = []
-    for i in range(columns):
-        a = (i * frames // columns) * nch
-        b = max(a + nch, ((i + 1) * frames // columns) * nch)
-        part = samples[a:b]
-        lo, hi = (min(part) - offset) / full, (max(part) - offset) / full
-        out.append((max(-1.0, lo), min(1.0, hi)))
-    return Wave(out, frames / rate, nch, rate, bits)

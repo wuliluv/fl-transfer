@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import type { Bridge } from "./api";
 import Icon from "./Icon";
@@ -76,7 +77,7 @@ export const InsertCard = memo(function InsertCard({ item, api, source, disabled
   </Glass>;
 });
 
-// Start AppKit or OLE while the original press is still held. A click only selects.
+// Start AppKit or OLE while the original press is still held.
 function useNativeDrag(drag: (alternate: boolean) => Promise<SendResult>, report: Drop) {
   const press = useRef<{ id: number; x: number; y: number; alternate: boolean } | null>(null);
   const moved = useRef(false);
@@ -180,7 +181,55 @@ const nearby = new IntersectionObserver(entries => {
   }
 }, { rootMargin: "340px 0px" });
 
-const Figure = memo(function Figure({ clip, api, color }: { clip: ClipView; api: Bridge; color: string }) {
+function MissingSample({ clip }: { clip: ClipView }) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    if (!anchor) return;
+    const hide = () => setAnchor(null);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [anchor]);
+  const above = anchor && anchor.bottom > window.innerHeight - 190;
+  return <span className="missing-sample placeholder" title="" aria-description={clip.sampleReason}
+      onPointerEnter={e => { if (!e.buttons) setAnchor(e.currentTarget.getBoundingClientRect()); }}
+      onPointerLeave={() => setAnchor(null)} onPointerDown={() => setAnchor(null)}>
+    未找到采样
+    {anchor && clip.sampleReason && createPortal(
+      <span className="sample-hint" role="tooltip" style={{
+        left: Math.max(12, Math.min(anchor.left, window.innerWidth - 332)),
+        ...(above ? { bottom: window.innerHeight - anchor.top + 10 } : { top: anchor.bottom + 10 })
+      }}>
+        <strong className="ellipsis">{clip.sampleName}</strong>
+        <span>{clip.sampleReason}</span>
+        {clip.sampleOriginal && clip.sampleOriginal !== clip.sampleName &&
+          <small>{clip.sampleOriginal}</small>}
+      </span>, document.body)}
+  </span>;
+}
+
+function Playhead({ audio }: { audio: HTMLAudioElement }) {
+  const head = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let frame: number;
+    const draw = () => {
+      if (head.current && audio.duration > 0) {
+        head.current.style.transform = "translateX(" + 100 * audio.currentTime / audio.duration + "%)";
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [audio]);
+  return <span className="playhead" ref={head}/>;
+}
+
+const Figure = memo(function Figure({ clip, api, color, playable, playing }: {
+  clip: ClipView; api: Bridge; color: string; playable: boolean; playing?: HTMLAudioElement;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const audio = clip.kind === "audio";
@@ -192,19 +241,24 @@ const Figure = memo(function Figure({ clip, api, color }: { clip: ClipView; api:
     nearby.observe(element);
     return () => { nearby.unobserve(element); waiting.delete(element); };
   }, [preview, ready]);
-  return <div className="figure" ref={ref}>
-    {!preview ? <span className="placeholder ellipsis">{audio ? "未找到采样" : clip.detail}</span> :
+  return <div className={"figure" + (playable ? " playable" : "") + (playing ? " playing" : "")} ref={ref}
+      title={playable ? (playing ? "停止试听" : "单击试听 · 按住拖动") : undefined}>
+    {!preview ? (audio ? <MissingSample clip={clip}/> : <span className="placeholder ellipsis">{clip.detail}</span>) :
       ready && (clip.notes.length ?
         <NoteStrip clip={clip} ink={color}/> :
         <WaveStrip api={api} sample={clip.sample} ink={color}/>)}
+    {playing && <Playhead audio={playing}/>}
+    {playable && <span className="play-icon" aria-hidden="true"><Icon name={playing ? "stop" : "play"} size={14} filled/></span>}
   </div>;
 });
 
-export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, select, star, report, preview, source, macTarget }: {
+export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, select, star, report, preview, source, macTarget, audition, playing }: {
+  audition?: (clip: ClipView) => void; playing?: HTMLAudioElement;
   source: string; macTarget?: string;
   clip: ClipView; api: Bridge; selected: boolean; disabled: boolean;
   select: (key: string, multiple: boolean) => void; star: (key: string) => void; report: Drop; preview: (p: Preview | null) => void;
 }) {
+  const wavePress = useRef(false);
   const isPattern = clip.kind === "pattern";
   const isAudio = clip.kind === "audio";
   const color = tint(clip.color, isPattern ? parseInt(clip.key.slice(1)) || 0 : isAudio ? 4 : clip.automation ? 3 : 2);
@@ -222,13 +276,25 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
       className={"clip" + (selected ? " selected" : "") + (!clip.enabled ? " muted" : "")}
       data-key={clip.key} style={style(color)}>
     <button className="clip-select" aria-pressed={selected} disabled={disabled || !clip.enabled}
-      title={clip.enabled ? clip.name + " · " + detail : clip.whyNot}
+      title={clip.sampleReason || (clip.enabled ? clip.name + " · " + detail : clip.whyNot)}
       {...(useFile ? native.bind : { onPointerDown: drag.down })}
-      onClick={e => { if (!e.detail || !(useFile ? native : drag).moved.current) select(clip.key, e.ctrlKey || e.shiftKey || e.metaKey); }}>
+      onPointerDownCapture={e => {
+        // Pointer capture retargets the click to this button, even on the canvas.
+        wavePress.current = !!audition && e.button === 0 && !!(e.target as Element).closest(".playable");
+      }}
+      onClick={e => {
+        if (e.detail && (useFile ? native : drag).moved.current) return;
+        const multiple = e.ctrlKey || e.shiftKey || e.metaKey;
+        const wave = e.currentTarget.querySelector(".playable");
+        if (e.detail && audition && wavePress.current && !multiple && !e.altKey &&
+            wave?.contains(document.elementFromPoint(e.clientX, e.clientY))) {
+          audition(clip);
+        } else select(clip.key, multiple);
+      }}>
       <div className="clip-head">
         <Icon name={icon} size={16}/><span className="ellipsis">{clip.name}</span>
       </div>
-      <Figure clip={clip} api={api} color={color}/>
+      <Figure clip={clip} api={api} color={color} playable={!!audition} playing={playing}/>
       <div className="clip-foot">
         <span>{label}</span>
         <span className="ellipsis">{isPattern || isAudio ? detail : clip.key.slice(1).padStart(2, "0")}</span>

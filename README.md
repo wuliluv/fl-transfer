@@ -2,7 +2,7 @@
 
 从一个 FL Studio 工程里挑出 **混音台效果链、路由组合、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.3/FL-Transfer-Setup-1.5.3-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.3/FL-Transfer-1.5.3-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.3)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.4/FL-Transfer-Setup-1.5.4-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.4/FL-Transfer-1.5.4-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.4)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
@@ -12,13 +12,13 @@
 
 ## 安装与启动
 
-**Windows v1.5.3** 修复部分插件加载时路由未接通的问题。已安装独立助手的用户，请在「路由组合」里点「更新路由助手」，保存工程并重启 FL Studio。
+**Windows v1.5.4** 在「全部素材」里单击波形即可试听。支持直接读取工程 ZIP 里的音频，悬停在「未找到采样」上可以查看原因和原路径。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.3-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.4-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
 
 点击标题栏的图钉可切换**窗口置顶**。置顶、玻璃配色和侧栏折叠状态保存在软件目录的 `Data/settings.json`，下次启动自动恢复。
@@ -70,7 +70,7 @@
 - **复用整组**时，切到「路由组合」。每组按跨轨连线自动归类，共用的返回轨只保留一次。连接到 Master 的普通轨道不会因此全被归为一组。
 ### Windows 直拖
 
-1. 首次使用，在「混音台 → 路由组合」点 **安装路由助手**。助手是随软件提供的 FL MIDI 控制器脚本，无需安装 MCP。已经显示「路由助手已连接」可跳到第 3 步。
+1. 首次使用，在「混音台 → 路由组合」点 **安装路由助手**。助手是随软件提供的 FL MIDI 控制器脚本，无需安装 MCP。如显示「更新路由助手」，请点它更新，保存工程并重启 FL Studio。已经显示「路由助手已连接」可跳到第 3 步。
 2. 在 FL 里按 `F10`，进入 [MIDI 设置](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/envsettings_midi.htm)，重新扫描设备。选一个空闲的 Input，打开 **Enable**，将 Controller type 设为 **FL Transfer Routes**。没有空闲输入时，可先用 loopMIDI 创建并保持运行一个名为 `FL Transfer` 的端口。回到软件点「重新检测」。
 3. 只打开一个目标 FL 窗口，按 `F9` 打开混音台。根据卡片标出的轨数准备连续空轨，按住卡片拖到第一条空轨。例如把 4 轨组合拖到 Insert 8，就会使用 Insert 8–11。**这几条轨道原有的效果链和发送会被替换，请避开 Master 和已有内容的轨道。**
 4. 看到起始轨道、跨轨连线数和侧链数后，检查效果链，再自行保存目标工程。助手不自动保存目标文件。若接收不完整，请先检查并撤销已导入的部分，再重试。
@@ -108,6 +108,7 @@
 
 | 想做什么 | 操作 |
 | --- | --- |
+| 试听采样或音频片段 | 在「全部素材」里单击波形播放，再点一次停止。点名称或底部信息仍可选中卡片，按住波形仍可拖动 |
 | 找到一段旋律 | 进入「带音符」，按 `Ctrl + F` 搜索，用卡片上的音符缩略图核对 |
 | 拖入单个 Pattern（Windows） | 先在 FL 中保存目标工程。将样式卡片拖到 FL 窗口松手，音符会随对应的音源一起导入 |
 | 复用自动化曲线（Windows） | 把「自动化」卡片拖到 FL 通道机架的空白处，或选中后点「发送到 FL」。导入后请重新关联要控制的参数 |
@@ -142,7 +143,7 @@ cd ..
 python -m fltransfer web
 ```
 
-源码仓库不包含 `webui/dist`，更新前端后需重新构建。需要采样试听或「Pattern 仅导入 MIDI」时，可用 `python -m fltransfer gui` 或 `"FL Transfer.exe" --classic` 打开[传统窗口](docs/CLASSIC.md)。
+源码仓库不包含 `webui/dist`，更新前端后需重新构建。需要「Pattern 仅导入 MIDI」时，可用 `python -m fltransfer gui` 或 `"FL Transfer.exe" --classic` 打开[传统窗口](docs/CLASSIC.md)。
 
 ### macOS 构建
 
