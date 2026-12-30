@@ -36,6 +36,12 @@ export interface LogSnapshot {
   volatile: boolean;
 }
 
+export interface UpdateProgress {
+  phase: "idle" | "checking" | "downloading" | "installing";
+  received?: number;
+  total?: number;
+}
+
 export interface Bridge {
   logs(): Promise<LogSnapshot>;
   export_logs(text: string): Promise<SendResult>;
@@ -70,7 +76,10 @@ export interface Bridge {
   pick_project(): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
   open_file(): Promise<OpenedProject | { ok: false; error?: string }>;
   drag_cancel(token: string): Promise<void>;
-  check_update(): Promise<{ current: string; available?: string; error?: string }>;
+  check_update(): Promise<{ current: string; available?: string; error?: string; installed?: "ok" | "failed" }>;
+  install_update(tag: string): Promise<{ ok: boolean; cancelled?: boolean; error?: string }>;
+  update_progress(): Promise<UpdateProgress>;
+  cancel_update(): Promise<boolean>;
   open_release(tag: string): Promise<boolean>;
   window_topmost(enabled?: boolean): Promise<boolean>;
   window_minimize(): Promise<void>;
@@ -158,6 +167,9 @@ const fakeBridge: Bridge = {
   async log_ui_error() {},
   async export_logs() { return { ok: false, cancelled: true }; },
   async check_update() { return { current: "dev" }; },
+  async install_update() { return { ok: false, error: "请在 Windows 桌面版中更新。" }; },
+  async update_progress() { return { phase: "idle" }; },
+  async cancel_update() { return false; },
   async open_release() { return false; },
   async window_topmost(enabled) { return !!enabled; },
   async window_minimize() {},

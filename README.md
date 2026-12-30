@@ -2,7 +2,7 @@
 
 从一个 FL Studio 工程里挑出 **混音台效果链、路由组合、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.4/FL-Transfer-Setup-1.5.4-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.4/FL-Transfer-1.5.4-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.4)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.5/FL-Transfer-Setup-1.5.5-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.5/FL-Transfer-1.5.5-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.5)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
@@ -12,18 +12,20 @@
 
 ## 安装与启动
 
-**Windows v1.5.4** 在「全部素材」里单击波形即可试听。支持直接读取工程 ZIP 里的音频，悬停在「未找到采样」上可以查看原因和原路径。
+**Windows v1.5.5** 支持一键更新。安装版和便携版均可在原目录升级，设置和收藏会保留。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.4-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.5-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
 
 点击标题栏的图钉可切换**窗口置顶**。置顶、玻璃配色和侧栏折叠状态保存在软件目录的 `Data/settings.json`，下次启动自动恢复。
 
-程序启动后会在后台检查 GitHub 正式版，点击版本号也能手动检查。发现新版后，点「更新」前往发布页下载。
+启动时会自动检查 GitHub 正式版，点击标题栏版本号也能手动检查。点「更新」后，程序会下载安装包、校验 SHA-256、覆盖安装并自动重启。下载过程中可以取消。请先完成正在进行的传输。
+
+从 GitHub 发布的 1.5.3 或 1.5.4 升级时，请先[手动安装一次 1.5.5](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.5/FL-Transfer-Setup-1.5.5-x64.exe)，便携版用户可将新版 ZIP 解压到原目录。后续版本即可在应用内更新。
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
 
@@ -108,7 +110,7 @@
 
 | 想做什么 | 操作 |
 | --- | --- |
-| 试听采样或音频片段 | 在「全部素材」里单击波形播放，再点一次停止。点名称或底部信息仍可选中卡片，按住波形仍可拖动 |
+| 试听采样或音频片段 | 在「全部素材」里单击波形播放，再点一次停止。点名称或底部信息仍可选中卡片，按住波形仍可拖动。支持直接试听 ZIP 里的音频，悬停在「未找到采样」上可查看原因和原路径 |
 | 找到一段旋律 | 进入「带音符」，按 `Ctrl + F` 搜索，用卡片上的音符缩略图核对 |
 | 拖入单个 Pattern（Windows） | 先在 FL 中保存目标工程。将样式卡片拖到 FL 窗口松手，音符会随对应的音源一起导入 |
 | 复用自动化曲线（Windows） | 把「自动化」卡片拖到 FL 通道机架的空白处，或选中后点「发送到 FL」。导入后请重新关联要控制的参数 |

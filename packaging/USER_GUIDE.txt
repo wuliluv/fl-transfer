@@ -7,7 +7,7 @@ FL Transfer · Windows 版
 https://developer.microsoft.com/microsoft-edge/webview2/
 
 按 Ctrl + O 选择来源工程，也可以把 .flp 或 .zip 拖进窗口。ZIP 中应恰好包含一份 .flp。请在 FL Studio 里打开目标工程。
-标题栏图钉用于切换窗口置顶。启动后会自动检查 GitHub 正式版，也可以点击版本号手动检查。有更新时点击提示前往发布页下载。
+标题栏图钉用于切换窗口置顶。启动后会自动检查 GitHub 正式版，也可以点击版本号手动检查。点「更新」后会自动下载安装包并校验，完成后覆盖原目录、重启软件，保留设置和收藏。下载时可以取消。
 玻璃配色、置顶和侧栏折叠状态会保存在 Data\settings.json，重启自动恢复。
 
 混音台预设

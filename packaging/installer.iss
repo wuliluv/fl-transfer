@@ -28,6 +28,8 @@ AllowNoIcons=yes
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
+Uninstallable=not PortableUpdate
+CreateUninstallRegKey=not PortableUpdate
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
@@ -56,13 +58,70 @@ Source: "..\release\work\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "{#AppFolder}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Check: not PortableUpdate
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon; Check: not PortableUpdate
 
 [Run]
 Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  RestartToken: String;
+
+function OpenProcessForWait(Access: LongWord; Inherit: Boolean; PID: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForExit(Handle: THandle; Timeout: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function ReleaseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function PortableUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:FLPORTABLE|0}') = '1');
+end;
+
+function WaitForTransfer: String;
+var
+  PID, I: Integer;
+  Parent: THandle;
+  Token: String;
+begin
+  Result := '';
+  PID := StrToIntDef(ExpandConstant('{param:FLUPDATE|0}'), 0);
+  if not WizardSilent or (PID <= 0) then exit;
+  Result := 'The FL Transfer update could not start.';
+  Token := ExpandConstant('{param:FLTOKEN|}');
+  if Length(Token) <> 32 then exit;
+  for I := 1 to Length(Token) do
+    if Pos(Token[I], '0123456789abcdef') = 0 then exit;
+  if not FileExists(ExpandConstant('{src}\resume.json')) then exit;
+  Parent := OpenProcessForWait($00100000, False, PID);
+  if Parent = 0 then exit;
+  try
+    if not SaveStringToFile(ExpandConstant('{src}\ready'), '1', False) then exit;
+    if WaitForExit(Parent, 45000) <> 0 then exit;
+    RestartToken := Token;
+    Result := '';
+  finally
+    ReleaseHandle(Parent);
+  end;
+end;
+
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+  ProgramPath: String;
+begin
+  { Also return to the previous version if Setup rolled back after a failed install. }
+  if RestartToken <> '' then begin
+    ProgramPath := ExpandConstant('{app}\{#AppExe}');
+    if FileExists(ProgramPath) then
+      if not Exec(ProgramPath, '--finish-update=' + RestartToken, ExpandConstant('{app}'),
+                  SW_SHOWNORMAL, ewNoWait, Code) then
+        Log('FL Transfer could not restart, code ' + IntToStr(Code));
+  end;
+end;
+
 function RuntimeInstalled(RootKey: Integer): Boolean;
 var
   Version: String;
@@ -76,10 +135,15 @@ var
   ExitCode: Integer;
 begin
   Result := '';
-  if RuntimeInstalled(HKLM32) or RuntimeInstalled(HKCU) then exit;
+  if RuntimeInstalled(HKLM32) or RuntimeInstalled(HKCU) then begin
+    Result := WaitForTransfer();
+    exit;
+  end;
   WizardForm.PreparingLabel.Caption := CustomMessage('RuntimeInfo');
   ExtractTemporaryFile('MicrosoftEdgeWebview2Setup.exe');
   if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install', '', SW_HIDE,
               ewWaitUntilTerminated, ExitCode) or not (RuntimeInstalled(HKLM32) or RuntimeInstalled(HKCU)) then
-    Result := CustomMessage('RuntimeFailed');
+    Result := CustomMessage('RuntimeFailed')
+  else
+    Result := WaitForTransfer();
 end;

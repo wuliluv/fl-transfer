@@ -155,7 +155,8 @@ def main() -> int:
     try:
         if sys.platform == "win32" and "--classic" not in args:
             from fltransfer import webui
-            return webui.main(project or "")
+            token = next((a.split("=", 1)[1] for a in args if a.startswith("--finish-update=")), "")
+            return webui.main(project or "", update_token=token)
         from fltransfer import gui
         return gui.main(project)
     except Exception:

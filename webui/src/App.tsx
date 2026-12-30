@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge } from "./api";
 import { useAudition } from "./useAudition";
 import LogViewer from "./LogViewer";
+import ReleaseButton from "./ReleaseButton";
 import type { Bridge } from "./api";
 import { ClipCard, FavoriteRow, InsertCard, RouteCard } from "./Cards";
 import type { Preview } from "./Cards";
@@ -29,44 +30,6 @@ const plain = (c: ClipView) => !c.automation && !hasNotes(c);
 const matches = (q: string, ...words: (number | string | undefined)[]) => !q || words.join(" ").toLowerCase().includes(q);
 const size = (n: number) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
 const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
-
-function ReleaseButton({ api, say }: { api: Bridge; say: (s: string, kind?: Notice["kind"]) => void }) {
-  const [release, setRelease] = useState<Awaited<ReturnType<Bridge["check_update"]>>>();
-  const [checking, setChecking] = useState(false);
-  const pending = useRef(false);
-  const check = useCallback(async (manual: boolean) => {
-    if (pending.current) return;
-    pending.current = true;
-    setChecking(true);
-    try {
-      const next = await api.check_update();
-      setRelease(prev => next.error && prev?.available ? prev : next);
-      if (manual && !next.available) {
-        say(next.error || "当前已是最新版本 · v" + next.current, next.error ? "warn" : "ok");
-      }
-    } catch {
-      if (manual) say("暂时无法检查更新，请稍后重试。", "warn");
-    } finally {
-      pending.current = false;
-      setChecking(false);
-    }
-  }, [api, say]);
-  useEffect(() => {
-    const start = window.setTimeout(() => void check(false), 1200);
-    const timer = window.setInterval(() => void check(false), 6 * 60 * 60 * 1000);
-    return () => { window.clearTimeout(start); window.clearInterval(timer); };
-  }, [check]);
-  const tag = release?.available;
-  const label = tag ? "发现新版本 " + tag + "，在 GitHub 查看" : checking ? "正在检查更新" : "检查更新";
-  return <button className={"release-btn" + (tag ? " available" : "")} title={label}
-    aria-label={label} disabled={checking && !tag} onClick={async () => {
-      if (!tag) return check(true);
-      if (!await api.open_release(tag).catch(() => false)) say("无法打开 GitHub 发布页。", "warn");
-    }}>
-    {tag ? <><Icon name="export" size={14}/>更新 {tag}</> :
-      release ? "v" + release.current : <Icon name="refresh" size={14}/>}
-  </button>;
-}
 
 function WindowButtons({ api, warn }: { api: Bridge | null; warn: (e: unknown) => void }) {
   const [maxed, setMaxed] = useState(false);
@@ -468,7 +431,7 @@ export default function App() {
       <div className={"title-space" + dragRegion}>
         {opened && <span className="title-project ellipsis" title={opened.path}>{opened.name}</span>}
       </div>
-      {!mac && api && <ReleaseButton api={api} say={say}/>}
+      {!mac && api && <ReleaseButton api={api} say={say} run={run} disabled={blocked}/>}
       {!mac && api && <button className="log-toggle" title="操作日志 (Ctrl+L)" onClick={() => setShowLogs(true)}>
         <Icon name="journal" size={16}/>日志
       </button>}

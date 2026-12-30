@@ -22,7 +22,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, presets, route_bridge, routing, samples
+from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, presets, route_bridge, routing, samples, updates
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -125,6 +125,8 @@ class Api:
         self._project_lock = threading.Lock()
         self._session_projects: dict[str, str] = {}
         self._initial_error = ""
+        self._updater = updates.Updater()
+        self._update_result = ""
         self._window = None
         self._insert_lock = threading.Lock()
         self._send_lock = threading.Lock()
@@ -927,11 +929,26 @@ class Api:
 
     def check_update(self) -> dict:
         # pywebview runs this bridge call on a worker, independently of FL.
-        from . import updates
-        return updates.check()
+        result = updates.check()
+        if self._update_result:
+            result["installed"] = self._update_result
+            self._update_result = ""
+        return result
+
+    def install_update(self, tag: str) -> dict:
+        if not self._window or self._insert_lock.locked() or self._send_lock.locked():
+            return {"ok": False, "error": "请先完成当前传输，再更新 FL Transfer。"}
+        src = self._source
+        source = src.path if src and not getattr(src, "_opened_favorite", None) else ""
+        return self._updater.install(tag, source, self.window_close)
+
+    def update_progress(self) -> dict:
+        return self._updater.progress.copy()
+
+    def cancel_update(self) -> bool:
+        return self._updater.cancel()
 
     def open_release(self, tag: str) -> bool:
-        from . import updates
         return updates.open_release(tag)
 
     def window_topmost(self, enabled: bool | None = None) -> bool:
@@ -1122,6 +1139,7 @@ def run_window(api: Api, *, check=None) -> int:
                       debug=bool(os.environ.get("FLTRANSFER_WEB_DEBUG")))
     finally:
         api._drag_cancel()
+        api._updater.cancel()
         if sys.platform == "darwin" and api._window is not None:
             from . import macos_drag
             macos_drag.uninstall(api._window)
@@ -1132,11 +1150,11 @@ def run_window(api: Api, *, check=None) -> int:
     return 0
 
 
-def main(initial: str = "") -> int:
+def main(initial: str = "", *, update_token: str = "") -> int:
     if sys.platform == "win32":
         diagnostics.start()
     try:
-        return _launch(initial)
+        return _launch(initial, update_token)
     except Exception:
         import traceback
         diagnostics.write("程序", traceback.format_exc(limit=10), "error")
@@ -1145,8 +1163,10 @@ def main(initial: str = "") -> int:
         diagnostics.write("程序", "窗口已关闭")
 
 
-def _launch(initial: str) -> int:
+def _launch(initial: str, update_token: str = "") -> int:
     api = Api()
+    if update_token:
+        initial, api._update_result = updates.resume(update_token)
     if initial:
         api._initial_error = api.open(initial).get("error", "")
     try:
