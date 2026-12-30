@@ -55,7 +55,9 @@ class MidiRoutes(unittest.TestCase):
         self.m.setRouteTo.side_effect = route
         self.host_idle = Mock()
         self.device_code = {"OnIdle": self.host_idle}
-        with patch.dict(sys.modules, mixer=self.m):
+        self.general = Mock()
+        self.general.safeToEdit.return_value = 1
+        with patch.dict(sys.modules, mixer=self.m, general=self.general):
             exec(compile(self.device.read_bytes(), str(self.device), "exec"), self.device_code)
         self.job = {"protocol": 1, "pid": os.getpid(), "expires": time.time() + 30,
                     "token": TOKEN, "tracks": self.tracks}
@@ -83,6 +85,7 @@ class MidiRoutes(unittest.TestCase):
         self.assertTrue(self.poll()["armed"])
         self.m.setRouteTo.assert_not_called()
         self.mark()
+        self.assertTrue(self.poll()["armed"])
         result = self.poll()
         self.assertTrue(result["ok"], result)
         self.assertEqual((result["first"], result["count"], result["links"], result["sidechains"]), (4, 3, 3, 1))
@@ -91,7 +94,7 @@ class MidiRoutes(unittest.TestCase):
         self.assertEqual(self.names, ["Master", "Lead", "Return", "", "Track 1", "Track 2", "Track 3", "Outside"])
         self.poll()
         self.assertEqual(self.m.setTrackName.call_count, 3)
-        self.assertEqual(self.host_idle.call_count, 3)
+        self.assertEqual(self.host_idle.call_count, 4)
 
     def test_no_fallback_to_selected_track_or_master(self):
         self.mark(3, 1)
@@ -115,8 +118,91 @@ class MidiRoutes(unittest.TestCase):
         self.assertTrue(self.poll()["armed"])
         self.mark()
         self.m.getRouteToLevel.side_effect = lambda i, j: 0
-        self.assertFalse(self.poll()["ok"])
+        for _ in range(5):
+            self.assertTrue(self.poll()["armed"])
+        result = self.poll()
+        self.assertFalse(result["ok"])
+        self.assertIn("8006", result["error"])
+        self.assertEqual(self.m.afterRoutingChanged.call_count, 5)
         self.assertEqual(self.names[4:7], ["Track 1", "Track 2", "Track 3"])
+
+    def test_bus_can_be_visible_before_the_plugin_loader_allows_writes(self):
+        self.assertTrue(self.poll()["armed"])
+        self.mark()
+        self.general.safeToEdit.return_value = 0
+        for _ in range(10):
+            self.assertTrue(self.poll()["armed"])
+        self.m.setRouteTo.assert_not_called()
+        self.m.setTrackName.assert_not_called()
+        self.m.setTrackVolume.assert_not_called()
+        self.general.safeToEdit.return_value = 1
+        self.assertTrue(self.poll()["armed"])
+        self.m.setTrackName.assert_not_called()
+        # The loader overwrites the newly connected bus before the next idle tick.
+        del self.cables[4, 6]
+        self.cables[5, 6] = 0.0
+        self.assertTrue(self.poll()["armed"])
+        self.assertTrue(self.poll()["ok"])
+        self.assertEqual(self.cables[4, 6], 8006 / 16000)
+        self.assertEqual(self.cables[5, 6], 13824 / 16000)
+        self.assertEqual(self.m.afterRoutingChanged.call_count, 2)
+        self.assertEqual(self.m.setTrackName.call_count, 3)
+
+    def test_changed_or_moved_group_stops_before_retry(self):
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                token = "abcdef01234" + str(int(moved))
+                self.names[1:] = [""] * 7
+                self.assertTrue(self.poll(token=token)["armed"])
+                self.names[4:7] = [f"FT{token}-{i}" for i in (1, 2, 3)]
+                self.assertTrue(self.poll(token=token)["armed"])
+                self.m.reset_mock()
+                if moved:
+                    self.names[1:4] = self.names[4:7]
+                    self.names[4:7] = [""] * 3
+                else:
+                    self.names[5] = "Changed by user"
+                self.assertFalse(self.poll(token=token)["ok"])
+                self.m.setTrackName.assert_not_called()
+                self.m.setRouteTo.assert_not_called()
+                self.m.setTrackVolume.assert_not_called()
+
+    def test_real_controller_is_only_given_the_group_after_the_drop_returns(self):
+        api = webui.Api()
+        api._source = model.Source(str(self.path))
+        path = self.folder / "ft-request.json"
+        original_wait = bridge.wait
+
+        def pump(folder, pid, token, timeout, *, armed=False):
+            for _ in range(8):
+                self.device_code["_ft_poll"]()
+                response = original_wait(folder, pid, token, 0, armed=armed)
+                if response:
+                    return response
+            self.fail("controller did not return a result")
+
+        def drop(window, file, *, allow_drop):
+            self.assertTrue(allow_drop())
+            data = bridge._read(path)
+            self.assertTrue(data["probe"])
+            self.assertIsNone(data["tracks"])
+            self.names[4:7] = [e.text() for e in flp.Project.load(file).events if e.id == 204]
+            for _ in range(10):
+                self.device_code["_ft_poll"]()
+            self.m.setRouteTo.assert_not_called()
+            self.m.setTrackName.assert_not_called()
+            return False  # FL loaded the strips but OLE returned DROPEFFECT_NONE.
+
+        with patch.object(sys, "platform", "win32"), patch.object(live, "mark_unsure"), \
+                patch.object(live, "pattern_window", return_value=(1, os.getpid(), "")), \
+                patch.object(native_drag, "over_mixer", return_value=True), \
+                patch.object(native_drag, "drag_file", side_effect=drop), patch.object(bridge, "wait", side_effect=pump):
+            result = api.drag_routes(str(self.path), "r1", False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["first"], 4)
+        self.assertEqual(result["links"], 3)
+        self.assertEqual(self.names[4:7], ["Track 1", "Track 2", "Track 3"])
+        self.assertFalse(any(self.folder.glob("ft-*.json")))
 
     def test_unrelated_controller_not_overwritten(self):
         self.assertEqual(bridge.installed(), [self.folder])
@@ -124,6 +210,18 @@ class MidiRoutes(unittest.TestCase):
         with self.assertRaises(TransferError):
             bridge.install()
         self.assertEqual(self.device.read_bytes(), b"# name=Someone else")
+
+    def test_standalone_update_is_opt_in_and_keeps_a_backup(self):
+        self.assertFalse(bridge.upgrade_available([self.folder]))
+        previous = bridge.SIGNATURE + b"\n# old controller"
+        self.device.write_bytes(previous)
+        with patch.object(sys, "platform", "win32"):
+            api = webui.Api()
+            self.assertTrue(api.route_status()["upgrade"])
+            self.assertEqual(self.device.read_bytes(), previous)
+            self.assertTrue(api.install_route_helper()["ok"])
+        self.assertEqual(self.device.with_suffix(".py.bak").read_bytes(), previous)
+        self.assertFalse(bridge.upgrade_available(bridge.installed()))
 
     def test_probe_and_cancel_cleanup(self):
         with patch.object(bridge, "wait", return_value={"armed": True, "limit": 9}):
@@ -156,6 +254,7 @@ class MidiRoutes(unittest.TestCase):
         self.assertTrue(self.poll(token=token)["armed"])
         self.m.setRouteTo.assert_not_called()
         self.names[5:8] = [f"FT{token}-{i}" for i in (1, 2, 3)]
+        self.assertTrue(self.poll(token=token)["armed"])
         result = self.poll(token=token)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["first"], 5)
@@ -196,8 +295,10 @@ class MidiRoutes(unittest.TestCase):
         self.assertEqual(bridge._read(path), self.job)
         path.unlink()
         with patch.object(bridge, "wait", return_value={"armed": True, "limit": 7}):
-            with bridge.request(os.getpid(), token, self.tracks):
+            with bridge.request(os.getpid(), token, self.tracks) as finish:
                 path.write_text(json.dumps(self.job), "utf-8")
+                with self.assertRaisesRegex(TransferError, "已变更"):
+                    finish()
         self.assertEqual(bridge._read(path), self.job)
 
     def test_saved_count_excludes_master_and_current(self):

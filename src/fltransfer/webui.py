@@ -388,9 +388,12 @@ class Api:
         """Probe only on entering the routes view or an explicit refresh."""
         installed = False
         try:
-            installed = bool(route_bridge.installed())
+            folders = route_bridge.installed()
+            installed = bool(folders)
             if not installed:
                 return {"installed": False, "connected": False}
+            if route_bridge.upgrade_available(folders):
+                return {"installed": True, "connected": False, "upgrade": True}
             with self._insert_lock:
                 _, pid, _ = live.pattern_window()
                 return {"installed": True, "connected": route_bridge.connected(pid)}
@@ -432,17 +435,28 @@ class Api:
         token = secrets.token_hex(6)
         payload, tracks = route_bridge.bundle(raw, token)
         diagnostics.write("路由", f"{name} · {len(tracks)} 轨 · {'收藏' if saved else key} · FL {pid}")
-        with route_bridge.request(pid, token, tracks) as folder:
+        with route_bridge.request(pid, token, tracks) as finish:
             live.pattern_window(pid, hwnd)
             if not saved and (self._source is None or self._source.path != path):
                 return {"ok": False, "cancelled": True}
             # Only FL's actual mixer drop target may receive a bundle. In particular,
             # passing this file to FL64.exe would replace Master, even on a saved song.
             target = export._write_drag_file(path, f"FT{token}-1.fst", payload)
+            # Some FL versions accept the file but return DROPEFFECT_NONE.
+            # Remember a real button release over this mixer, never an Esc/cancel.
+            released = False
+
+            def allow_drop():
+                nonlocal released
+                released = native_drag.over_mixer(pid)
+                return released
+
             try:
-                accepted = native_drag.drag_file(self._window, target,
-                                                 allow_drop=lambda: native_drag.over_mixer(pid))
-                reply = route_bridge.wait(folder, pid, token, 15 if accepted else 0.35)
+                accepted = native_drag.drag_file(self._window, target, allow_drop=allow_drop)
+                if not (accepted or released):
+                    return {"ok": False, "cancelled": True, "route": True}
+                live.pattern_window(pid, hwnd)
+                reply = finish()
             finally:
                 try:
                     target.unlink(missing_ok=True)
@@ -450,9 +464,7 @@ class Api:
                 except OSError:
                     pass  # A locked file is removed with the other session exports.
             if not reply:
-                if not accepted:
-                    return {"ok": False, "cancelled": True, "route": True}
-                raise TransferError("FL 未确认整组落点。请检查是否有足够的连续空轨，若只导入了部分轨道，请先撤销。")
+                raise TransferError("FL 未确认整组落点。请检查是否仍在加载插件或缺少连续空轨，若只导入了部分轨道，请先撤销。")
             live.mark_unsure()
             diagnostics.write("路由", f"已确认轨道 {reply['first']} 起 · {reply['count']} 轨 · "
                               f"{reply['links']} 条跨轨连线 · {reply['sidechains']} 条侧链")
@@ -887,13 +899,58 @@ class Api:
             return {"ok": False, "error": str(exc)}
 
     # ------------------------------------------------------------------ the window
+    @staticmethod
+    def _save_preference(name: str, value: int | bool) -> None:
+        if not live.set_setting(name, value):
+            raise OSError("无法保存窗口设置，请检查 Data/settings.json 是否可写。")
+
     def appearance(self, theme: int | None = None) -> int:
         with self._project_lock:
             if type(theme) is int and theme in (0, 1, 2):
-                live.set_setting("web_appearance", theme)
+                self._save_preference("web_appearance", theme)
                 return theme
             saved = live.setting("web_appearance", 0)
             return saved if type(saved) is int and saved in (0, 1, 2) else 0
+
+    def sidebar_compact(self, compact: bool | None = None) -> bool:
+        if type(compact) is bool:
+            self._save_preference("web_compact", compact)
+            return compact
+        return live.setting("web_compact", False) is True
+
+    def check_update(self) -> dict:
+        # pywebview runs this bridge call on a worker, independently of FL.
+        from . import updates
+        return updates.check()
+
+    def open_release(self, tag: str) -> bool:
+        from . import updates
+        return updates.open_release(tag)
+
+    def window_topmost(self, enabled: bool | None = None) -> bool:
+        with self._project_lock:
+            if self._window is None:
+                return False
+            if type(enabled) is bool:
+                previous = self._window.on_top
+                try:
+                    self._set_topmost(enabled)
+                    self._save_preference("topmost", enabled)
+                except Exception:
+                    self._set_topmost(previous)
+                    raise
+            return bool(self._window.on_top)
+
+    def _set_topmost(self, enabled: bool) -> None:
+        # On Windows pywebview sets Form.TopMost directly. Calling it from
+        # a bridge worker can deadlock the WebView2 callback on the UI thread.
+        window = self._window
+        form = getattr(window, "native", None)
+        if sys.platform == "win32" and getattr(form, "InvokeRequired", False) is True:
+            from System import Action
+            form.Invoke(Action(lambda: setattr(window, "on_top", enabled)))
+        else:
+            window.on_top = enabled
 
     def window_minimize(self) -> None:
         if self._window is not None:
@@ -1030,6 +1087,7 @@ def run_window(api: Api, *, check=None) -> int:
     try:
         api._window = webview.create_window(
             "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
+            on_top=live.setting("topmost", False) is True,
             background_color="#081b40", text_select=False, frameless=sys.platform != "darwin", easy_drag=False,
             hidden=check is not None and sys.platform != "darwin")
         if sys.platform == "darwin":

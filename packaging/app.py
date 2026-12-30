@@ -89,6 +89,22 @@ def web_selftest(report: str, project: str | None) -> int:
                 time.sleep(.1)
             info.update(view or {})
             info["native_drag"] = hasattr(window.native, "DoDragDrop")
+            info["update_check"] = window.evaluate_js(
+                'typeof window.pywebview.api.check_update === "function" && !!document.querySelector(".release-btn")')
+            for pinned in (True, False, True, False):
+                for _ in range(40):
+                    if window.evaluate_js('!document.querySelector(".pin-toggle")?.disabled'):
+                        break
+                    time.sleep(.05)
+                window.evaluate_js('document.querySelector(".pin-toggle")?.click()')
+                for _ in range(40):
+                    state = window.evaluate_js('document.querySelector(".pin-toggle")?.getAttribute("aria-pressed")')
+                    if str(pinned).lower() == state and bool(window.native.TopMost) == pinned:
+                        break
+                    time.sleep(.05)
+                else:
+                    raise RuntimeError("Native pin state does not match the title bar")
+            info["topmost"] = True
             source = route_bridge.controller_source(storage.directory())
             compile(source, route_bridge.DEVICE, "exec")
             info["route_helper"] = source.startswith(route_bridge.SIGNATURE)
@@ -99,7 +115,8 @@ def web_selftest(report: str, project: str | None) -> int:
                     break
                 time.sleep(.1)
             info["ok"] = (all(info.get(k) for k in ("ready", "icon", "bridge", "wallpaper", "native_drag",
-                                                    "pattern_drag", "automation_drag", "route_drag", "route_helper", "logs"))
+                                                    "pattern_drag", "automation_drag", "route_drag", "route_helper", "logs",
+                                                    "topmost", "update_check"))
                           and "Edg/" in info.get("engine", "") and not info.get("error")
                           and (not project or info.get("name") == Path(project).name))
         except Exception:

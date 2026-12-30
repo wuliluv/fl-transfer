@@ -5,6 +5,7 @@ import json as _ft_json
 import os as _ft_os
 import time as _ft_time
 
+import general as _ft_general
 import mixer as _ft_mixer
 
 _ft_dir = "__FL_TRANSFER_CONTROLLER_DIR__"
@@ -13,6 +14,7 @@ _ft_previous_idle = globals().get("OnIdle")
 _ft_next = 0
 _ft_done = ""
 _ft_pending = None
+_ft_running = False
 
 
 def _ft_reply(data):
@@ -79,15 +81,27 @@ def _ft_apply(first, tracks, limit):
         for dest, level in wanted.items():
             m.setRouteToLevel(index, dest, level / 16000)
         _ft_controls(index, tracks[index - first]["knobs"])
+    return edges
+
+
+def _ft_mismatch(edges, limit):
+    m = _ft_mixer
     for index, wanted in edges:
         for dest in range(limit + 1):
             if dest == index:
                 continue
             active = bool(m.getRouteSendActive(index, dest))
-            if active != (dest in wanted) or (active and
-                    round(m.getRouteToLevel(index, dest) * 16000) != wanted[dest]):
-                raise ValueError("FL did not confirm route %d -> %d" % (index, dest))
-    return {"ok": True, "first": first, "count": len(tracks),
+            if active != (dest in wanted):
+                return "轨道 %d → %d %s" % (index, dest, "未接通" if not active else "未断开")
+            if active:
+                actual = round(m.getRouteToLevel(index, dest) * 16000)
+                if actual != wanted[dest]:
+                    return "轨道 %d → %d 发送量应为 %d，实际为 %d" % (index, dest, wanted[dest], actual)
+    return ""
+
+
+def _ft_confirmed(first, edges):
+    return {"ok": True, "first": first, "count": len(edges),
             "links": sum(1 for _, outputs in edges for dest in outputs if dest),
             "sidechains": sum(1 for _, outputs in edges for dest in outputs if dest and not outputs[dest])}
 
@@ -123,13 +137,19 @@ def _ft_poll():
                 _ft_reply({"token": token, "ok": True, "pid": _ft_pid, "limit": limit})
                 return
             _ft_check(job["tracks"])
-            _ft_pending = job
+            _ft_pending = {"token": token, "tracks": job["tracks"]}
             _ft_reply({"token": token, "armed": True, "pid": _ft_pid, "limit": limit})
+            return
+        # During a slow plugin import FL may pump OnIdle while mixer changes
+        # are disabled. Never block the FL thread or consume the job then.
+        if not _ft_general.safeToEdit():
             return
         tracks = _ft_pending["tracks"]
         prefix = "FT" + token + "-"
         names = [m.getTrackName(i) for i in range(limit + 1)]
         hits = [i for i, name in enumerate(names) if name and name.startswith(prefix)]
+        if len(hits) < len(tracks) and "first" in _ft_pending:
+            raise ValueError("路由轨道已改变，停止接线。")
         if not hits:
             return
         first = hits[0]
@@ -140,11 +160,28 @@ def _ft_poll():
         expected = [prefix + str(i + 1) for i in range(len(tracks))]
         if len(hits) != len(tracks) or names[first:first + len(tracks)] != expected:
             raise ValueError("Incomplete mixer group")
-        try:
-            result = _ft_apply(first, tracks, limit)
-        finally:
-            for offset, track in enumerate(tracks):
-                m.setTrackName(first + offset, track["name"])
+        if _ft_pending.setdefault("first", first) != first:
+            raise ValueError("路由落点已移动，停止接线。")
+        # Keep the temporary names until a later idle tick confirms the
+        # routing. Re-read all markers before each retry and never change
+        # another strip if the user undoes the drop or switches projects.
+        edges = _ft_pending.get("edges")
+        mismatch = _ft_mismatch(edges, limit) if edges is not None else ""
+        attempts = _ft_pending.get("attempts", 0)
+        if (edges is None or mismatch) and attempts < 5:
+            try:
+                _ft_pending["edges"] = _ft_apply(first, tracks, limit)
+                _ft_pending["attempts"] = attempts + 1
+                return
+            except Exception:
+                for offset, track in enumerate(tracks):
+                    m.setTrackName(first + offset, track["name"])
+                raise
+        for offset, track in enumerate(tracks):
+            m.setTrackName(first + offset, track["name"])
+        if mismatch:
+            raise ValueError(mismatch)
+        result = _ft_confirmed(first, edges)
     except Exception as exc:
         result = {"ok": False, "error": str(exc)}
     _ft_done = token
@@ -154,14 +191,19 @@ def _ft_poll():
 
 
 def OnIdle():
-    global _ft_next
+    global _ft_next, _ft_running
     if _ft_previous_idle:
         _ft_previous_idle()
+    if _ft_running:
+        return
     try:
         now = _ft_time.monotonic()
         if now >= _ft_next:
             _ft_next = now + 0.08
+            _ft_running = True
             _ft_poll()
     except Exception:
         # An unreadable request must not stop the host controller's callbacks.
         pass
+    finally:
+        _ft_running = False

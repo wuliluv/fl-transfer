@@ -2,24 +2,28 @@
 
 从一个 FL Studio 工程里挑出 **混音台效果链、路由组合、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.2/FL-Transfer-Setup-1.5.2-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.2/FL-Transfer-1.5.2-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.2)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.3/FL-Transfer-Setup-1.5.3-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.3/FL-Transfer-1.5.3-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.3)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
-[安装与启动](#安装与启动) · [Mac 版](#macos-预览版) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [操作日志](#windows-操作日志) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
+[安装与启动](#安装与启动) · [Mac 版](#macos-预览版) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [反馈问题](#反馈问题) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
 
 ![混音台预设卡片，显示轨道名称、效果器链、槽位和通道数](docs/web-mixer.png)
 
 ## 安装与启动
 
-**Windows v1.5.2** 新增[路由直拖](#路由组合)。从组合卡片或收藏库一次拖入多条轨道，助手按落点重建发送和侧链。单轨预设、Pattern 和自动化仍可独立使用。
+**Windows v1.5.3** 修复部分插件加载时路由未接通的问题。已安装独立助手的用户，请在「路由组合」里点「更新路由助手」，保存工程并重启 FL Studio。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.2-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.3-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
+
+点击标题栏的图钉可切换**窗口置顶**。置顶、玻璃配色和侧栏折叠状态保存在软件目录的 `Data/settings.json`，下次启动自动恢复。
+
+程序启动后会在后台检查 GitHub 正式版，点击版本号也能手动检查。发现新版后，点「更新」前往发布页下载。
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
 
@@ -69,23 +73,11 @@
 1. 首次使用，在「混音台 → 路由组合」点 **安装路由助手**。助手是随软件提供的 FL MIDI 控制器脚本，无需安装 MCP。已经显示「路由助手已连接」可跳到第 3 步。
 2. 在 FL 里按 `F10`，进入 [MIDI 设置](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/envsettings_midi.htm)，重新扫描设备。选一个空闲的 Input，打开 **Enable**，将 Controller type 设为 **FL Transfer Routes**。没有空闲输入时，可先用 loopMIDI 创建并保持运行一个名为 `FL Transfer` 的端口。回到软件点「重新检测」。
 3. 只打开一个目标 FL 窗口，按 `F9` 打开混音台。根据卡片标出的轨数准备连续空轨，按住卡片拖到第一条空轨。例如把 4 轨组合拖到 Insert 8，就会使用 Insert 8–11。**这几条轨道原有的效果链和发送会被替换，请避开 Master 和已有内容的轨道。**
-4. 看到起始轨道、跨轨连线数和侧链数后，检查效果链，再自行保存目标工程。助手不自动保存目标文件。若接收不完整，请先检查并撤销已导入的部分，再重试。`Ctrl + L` 可查看日志。
+4. 看到起始轨道、跨轨连线数和侧链数后，检查效果链，再自行保存目标工程。助手不自动保存目标文件。若接收不完整，请先检查并撤销已导入的部分，再重试。
 
 路由直拖使用 [FL 的 MIDI 脚本接口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)。单轨 `.fst` 拖放无需安装助手。
 
-<details>
-<summary>Windows 实拖验证记录和已测插件</summary>
-
-在 Windows 的 FL Studio 2026（26.2.2.5885）里完成了两轮跨窗口鼠标拖放。每轮都保存工程、退出 FL、重新打开并再次保存。两次读回的效果器状态、轨道参数和发送量均与来源一致，Master 和目标范围外的混音轨保持原样。
-
-| 测试方式 | 实际落点 | 核对结果 |
-| --- | --- | --- |
-| v1.5.2 发布版，助手接入已有控制器，拖入 Drum mix | 第 8–14 轨 | 11 个效果器、224 个轨道参数、11 条跨轨连线，其中 2 条侧链 |
-| 独立助手，未加载 MCP。移走来源 ZIP 后，从收藏连续拖入 3 组 | 第 8–10、11–13、14–15 轨 | 12 个效果器、256 个轨道参数、7 条跨轨连线，其中 3 条侧链 |
-
-第二轮使用带连接灯修复的 v1.5.2 本机副本。实拖覆盖 OTT（VST2）、kHs Delay、kHs Gain、ValhallaSupermassive（VST3）和 Surge XT Effects（CLAP）。另在 FL 中自动导入 9 次，涵盖整组、下游分支和收藏，也测了 OTT（VST3）以及落在最后两条空轨的情况。测试核对的是工程中保存的状态，未比对音频渲染结果。
-
-</details>
+在 Windows 的 FL Studio 26.2.2.5885 上已实测整组和收藏直拖。使用第三方效果器时，目标电脑也需要装好相应的插件。
 
 助手位于 FL 用户数据目录的 `Settings/Hardware/FLTransfer/device_FLTransfer.py`。如需移除，先在 MIDI 设置中取消该输入的控制器分配，再删除该脚本。安装助手不会修改其他控制器或自行更改 MIDI 分配。
 
@@ -131,17 +123,9 @@
 
 如果右上角显示「待定位」，点窗口底部的**指定 FL 当前工程的位置**，选择 FL 正在使用的那份 `.flp` 或 `.zip`，再拖一次。程序会检查 FL 的近期工程、常用保存位置及工程专属子目录。遇到多份同名文件，需要你选择当前打开的那份。
 
-## Windows 操作日志
+## 反馈问题
 
-点右上角的**日志**或按 `Ctrl + L`。拖放失败时，也可直接点底部的「查看日志」。
-
-![Windows 操作日志示例，显示一次拖放失败、自动化交接及按操作编号查看记录的入口](docs/windows-logs.png)
-
-1. 点**仅看异常**找到报错，或按工程名、预设名、报错文字搜索。
-2. 点右侧的 **#编号**，查看同一次操作的落点识别、目标工程、保存和发送记录。点一条记录可以展开详细内容。
-3. **复制**和**导出**只包含筛选出的记录，按时间先后排列。排查较早的问题可以点「打开日志目录」。
-
-窗口显示最近 300 条记录。原始日志保存在程序旁的 `Data/Logs/FL-Transfer.log`，单个文件约 1 MB，连同旧日志最多保留 4 份。目录无法写入时，窗口会提示你在退出前导出。日志只保存在本机，可能包含工程名、文件路径与预设名，分享前请先检查内容。
+遇到问题时，点右上角「日志 → 导出」，检查并隐去私人路径后，附上日志到 [GitHub 提交 Issue](https://github.com/wuliluv/fl-transfer/issues/new)。
 
 ## 从源码运行
 

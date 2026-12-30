@@ -29,9 +29,60 @@ const matches = (q: string, ...words: (number | string | undefined)[]) => !q || 
 const size = (n: number) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.ceil(n / 1024) + " KB";
 const date = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
-function WindowButtons({ api }: { api: Bridge | null }) {
+function ReleaseButton({ api, say }: { api: Bridge; say: (s: string, kind?: Notice["kind"]) => void }) {
+  const [release, setRelease] = useState<Awaited<ReturnType<Bridge["check_update"]>>>();
+  const [checking, setChecking] = useState(false);
+  const pending = useRef(false);
+  const check = useCallback(async (manual: boolean) => {
+    if (pending.current) return;
+    pending.current = true;
+    setChecking(true);
+    try {
+      const next = await api.check_update();
+      setRelease(prev => next.error && prev?.available ? prev : next);
+      if (manual && !next.available) {
+        say(next.error || "当前已是最新版本 · v" + next.current, next.error ? "warn" : "ok");
+      }
+    } catch {
+      if (manual) say("暂时无法检查更新，请稍后重试。", "warn");
+    } finally {
+      pending.current = false;
+      setChecking(false);
+    }
+  }, [api, say]);
+  useEffect(() => {
+    const start = window.setTimeout(() => void check(false), 1200);
+    const timer = window.setInterval(() => void check(false), 6 * 60 * 60 * 1000);
+    return () => { window.clearTimeout(start); window.clearInterval(timer); };
+  }, [check]);
+  const tag = release?.available;
+  const label = tag ? "发现新版本 " + tag + "，在 GitHub 查看" : checking ? "正在检查更新" : "检查更新";
+  return <button className={"release-btn" + (tag ? " available" : "")} title={label}
+    aria-label={label} disabled={checking && !tag} onClick={async () => {
+      if (!tag) return check(true);
+      if (!await api.open_release(tag).catch(() => false)) say("无法打开 GitHub 发布页。", "warn");
+    }}>
+    {tag ? <><Icon name="export" size={14}/>更新 {tag}</> :
+      release ? "v" + release.current : <Icon name="refresh" size={14}/>}
+  </button>;
+}
+
+function WindowButtons({ api, warn }: { api: Bridge | null; warn: (e: unknown) => void }) {
   const [maxed, setMaxed] = useState(false);
+  const [pinned, setPinned] = useState<boolean>();
+  const [changing, setChanging] = useState(false);
+  useEffect(() => {
+    if (api?.window_topmost) void api.window_topmost().then(setPinned).catch(warn);
+  }, [api, warn]);
   return <div className="window-buttons">
+    <button className="pin-toggle" title={pinned ? "取消置顶" : "窗口置顶"} aria-pressed={!!pinned}
+      disabled={pinned === undefined || changing} onClick={async () => {
+        if (!api) return;
+        setChanging(true);
+        try { setPinned(await api.window_topmost(!pinned)); }
+        catch (e) { warn(e); }
+        finally { setChanging(false); }
+      }}><Icon name="pin" size={17} filled={pinned}/></button>
     <button title="最小化" onClick={() => api?.window_minimize()}><Icon name="minimize" size={15}/></button>
     <button title={maxed ? "还原" : "最大化"} onClick={() => api?.window_toggle_maximize().then(v => setMaxed(v === "maximized"))}>
       <Icon name={maxed ? "restore" : "maximize"} size={15}/></button>
@@ -60,19 +111,21 @@ function RouteHelper({ api, running }: { api: Bridge; running: boolean }) {
     } finally { setChecking(false); }
   }, [api]);
   useEffect(() => { void check(); }, [check]);
-  const waiting = state?.installed && !running;
+  const upgrade = state?.upgrade;
+  const waiting = state?.installed && !running && !upgrade;
   const connected = running && state?.connected;
   return <div className="route-helper">
     <div>
       <span className={"route-led" + (connected ? " ready" : "")}/>
-      <strong>{checking ? "正在检查路由助手…" : waiting ? "等待 FL Studio 启动" : connected ? "路由助手已连接" :
+      <strong>{checking ? "正在检查路由助手…" : upgrade ? "路由助手有更新" : waiting ? "等待 FL Studio 启动" : connected ? "路由助手已连接" :
         state?.installed ? "等待 FL 启用助手" : "首次拖放需要路由助手"}</strong>
       <span>从落点起会替换连续轨道，请拖到第一条空轨，避开 Master。</span>
-      {!connected && !waiting && <button disabled={checking} className="secondary" onClick={() => void check(!state?.installed)}>
-        {state?.installed ? "重新检测" : "安装路由助手"}</button>}
+      {!connected && !waiting && <button disabled={checking} className="secondary" onClick={() => void check(!!upgrade || !state?.installed)}>
+        {upgrade ? "更新路由助手" : state?.installed ? "重新检测" : "安装路由助手"}</button>}
     </div>
     {state && !waiting && !connected && <p>{state.error && state.error + " "}
-      {state.installed ? "在 FL 中按 F10，重新扫描 MIDI 设备。选一个空闲输入，打开 Enable，控制器类型选 FL Transfer Routes。没有空闲输入时，可用 loopMIDI 新建 FL Transfer 端口。" :
+      {upgrade ? "新版会等插件加载完成再接线。更新后请保存工程并重启 FL Studio。" :
+        state.installed ? "在 FL 中按 F10，重新扫描 MIDI 设备。选一个空闲输入，打开 Enable，控制器类型选 FL Transfer Routes。没有空闲输入时，可用 loopMIDI 新建 FL Transfer 端口。" :
         "助手使用 FL 自带的 MIDI 脚本功能，无需 MCP。安装不会改动其他控制器。"}</p>}
   </div>;
 }
@@ -157,9 +210,13 @@ export default function App() {
     bridge().then(async backend => {
       if (!active) return;
       setApi(backend);
-      if (backend.appearance) void backend.appearance().then(setTheme).catch(warn);
-      const [current] = await Promise.all([backend.current(), refresh(backend)]);
+      const [current, , savedTheme, savedSidebar] = await Promise.all([
+        backend.current(), refresh(backend), backend.appearance?.().catch(() => 0),
+        backend.sidebar_compact?.().catch(() => false),
+      ]);
       if (!active) return;
+      setTheme(savedTheme ?? 0);
+      setCompact(savedSidebar ?? false);
       if (current.ok) { setOpened(current); setPage("all"); }
       else if (current.error) say(current.error, "warn");
       setReady(true);
@@ -400,18 +457,23 @@ export default function App() {
     <header className="titlebar">
       <div className={"brand" + dragRegion}><Brand/>FL Transfer</div>
       {!starting && ready && <button className="icon-btn panel-toggle" title={compact ? "展开侧栏" : "收起侧栏"}
-        onClick={() => setCompact(v => !v)}><Icon name="panel" size={17}/></button>}
+        onClick={() => {
+          const next = !compact;
+          if (api?.sidebar_compact) void api.sidebar_compact(next).then(setCompact).catch(warn);
+          else setCompact(next);
+        }}><Icon name="panel" size={17}/></button>}
       <div className={"title-space" + dragRegion}>
         {opened && <span className="title-project ellipsis" title={opened.path}>{opened.name}</span>}
       </div>
+      {!mac && api && <ReleaseButton api={api} say={say}/>}
       {!mac && api && <button className="log-toggle" title="操作日志 (Ctrl+L)" onClick={() => setShowLogs(true)}>
         <Icon name="journal" size={16}/>日志
       </button>}
-      <button className="appearance icon-btn" aria-label="切换玻璃配色"
+      <button className="appearance icon-btn" aria-label="切换玻璃配色" disabled={!ready}
         title={"当前配色 · " + ["潮汐", "暮紫", "烟晶"][theme] + "，点击切换"} onClick={() => {
           const next = (theme + 1) % 3;
-          setTheme(next);
-          if (api?.appearance) void api.appearance(next).catch(warn);
+          if (api?.appearance) void api.appearance(next).then(setTheme).catch(warn);
+          else setTheme(next);
         }}><span/></button>
       {mac && ready && opened && !library && !mixer && <div className="target-link">
         <button className="link" disabled={blocked} onClick={() => linkTarget()}
@@ -427,7 +489,7 @@ export default function App() {
           !mac && target.target ? "已连接 · " + target.target.name :
           !mac && target.needPath ? "待定位 · " + target.needPath : "FL Studio 已打开"}</span>
       </span>
-      {!mac && <WindowButtons api={api}/>}
+      {!mac && <WindowButtons api={api} warn={warn}/>}
     </header>
 
     {!ready ? <div className="loading">{notice?.text || "正在连接桌面窗口…"}</div> :

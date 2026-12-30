@@ -48,6 +48,13 @@ kbd { font:11px/1.5 -apple-system,"Segoe UI",sans-serif; white-space:nowrap; let
 .window-buttons button { width:38px; height:32px; border-radius:14px; color:#f2f8ff }
 .window-buttons button:hover { background:#ffffff25; color:white }
 .window-buttons button:last-child:hover { background:#c83e4a }
+.window-buttons .pin-toggle .icon { transform:rotate(35deg) }
+.window-buttons .pin-toggle[aria-pressed=true] { background:#d9eeff; color:#163761 }
+.window-buttons .pin-toggle[aria-pressed=true] .icon { transform:none }
+.release-btn { flex:none; height:28px; padding:0 9px; border-radius:13px; color:var(--dim); font-size:12px; gap:5px; white-space:nowrap }
+.release-btn:hover { background:#ffffff20; color:white }
+.release-btn.available { color:#123756; background:#b8f4ea; font-weight:600; text-shadow:none }
+.release-btn.available:hover { background:#defff8 }
 .workspace { flex:1; min-height:0; display:flex; padding:6px 0 4px 16px }
 aside { width:202px; flex:none; padding:18px 13px 16px; overflow-x:hidden; overflow-y:auto; display:flex; flex-direction:column; scrollbar-width:none }
 aside::-webkit-scrollbar { display:none; width:0; height:0 }
@@ -345,6 +352,15 @@ aside.glass { background:#04194068 }
 .log-toggle:hover { background:#ffffff21; color:white }
 .connection .ellipsis { max-width:clamp(100px,16vw,225px) }
 .connection i { flex:none }
+@media (max-width:800px) {
+  .titlebar .log-toggle { font-size:0; gap:0; margin-right:0; padding-inline:7px }
+  .titlebar .connection { margin:0 9px 0 5px }
+  .titlebar .window-buttons button { width:33px }
+  .titlebar .release-btn { padding-inline:7px }
+}
+@media (max-width:725px) {
+  .titlebar:has(.release-btn.available) .connection .ellipsis { display:none }
+}
 .log-viewer { color:#f4f8ff; width:min(830px,calc(100vw - 54px)); height:min(640px,calc(100dvh - 60px)); padding:0;
   border:1px solid #b9ddff70; border-radius:24px; box-shadow:inset 0 1px #ffffff38,0 30px 90px #010d2b77;
   background:linear-gradient(145deg,#254666,#132e4f 52%,#173c61); overflow:hidden }

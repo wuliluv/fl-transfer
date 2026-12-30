@@ -7,6 +7,8 @@ FL Transfer · Windows 版
 https://developer.microsoft.com/microsoft-edge/webview2/
 
 按 Ctrl + O 选择来源工程，也可以把 .flp 或 .zip 拖进窗口。ZIP 中应恰好包含一份 .flp。请在 FL Studio 里打开目标工程。
+标题栏图钉用于切换窗口置顶。启动后会自动检查 GitHub 正式版，也可以点击版本号手动检查。有更新时点击提示前往发布页下载。
+玻璃配色、置顶和侧栏折叠状态会保存在 Data\settings.json，重启自动恢复。
 
 混音台预设
 
@@ -18,6 +20,7 @@ https://developer.microsoft.com/microsoft-edge/webview2/
 
 拖入工程时会自动识别并准备单轨预设和路由组合。点卡片下方「路由」可只取这条轨道和下游发送，点「查看整组」可带上共用总线的其他轨道。
 首次使用时，点「安装路由助手」。在 FL Studio 的 F10 → MIDI 中重新扫描设备，选择一个空闲的输入，启用 Enable 并将控制器类型设为 FL Transfer Routes。没有空闲输入时可用 loopMIDI 创建 FL Transfer 端口。无需 MCP。
+已安装独立助手的用户如看到「更新路由助手」，请点它更新，保存工程并重启 FL Studio。
 看到「路由助手已连接」后，在 FL 混音台准备与卡片轨数相同的连续空轨，按住卡片拖到第一条空轨。请避开 Master 和已有内容的轨道，落点起的轨道会被替换。无需另存或合并工程。
 助手会按落点重建发送、发送量和零音量侧链，成功后会显示起始轨道与连线数量。若提示接收不完整，请先检查并撤销部分导入，再重试。
 星标可分别收藏单轨或路由组合。「我的收藏」可按混音台、路由组合、Pattern 和通道筛选，单轨和组合都可从收藏列表直接拖到 FL。

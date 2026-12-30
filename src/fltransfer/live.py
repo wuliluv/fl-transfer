@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 from dataclasses import dataclass, field
@@ -351,14 +352,20 @@ def setting(name: str, default=None):
     return _memo().get("settings", {}).get(name, default)      # where versions before 1.0 kept them
 
 
-def set_setting(name: str, value) -> None:
-    data = _settings()
-    data[name] = value
-    try:
-        from .storage import atomic_write
-        atomic_write(_settings_path(), json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
-    except OSError:
-        pass
+_settings_lock = threading.Lock()
+
+
+def set_setting(name: str, value) -> bool:
+    # Each pywebview method runs on its own worker. Protect the entire
+    # read-modify-write so a simultaneous project open cannot lose a preference.
+    with _settings_lock:
+        data = _settings()
+        data[name] = value
+        try:
+            storage.atomic_write(_settings_path(), json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
+        except OSError:
+            return False
+        return True
 
 
 @dataclass

@@ -40,10 +40,28 @@ class ApiProjectsTest(unittest.TestCase):
         self.assertEqual(self.api.appearance(), 0)
         self.assertTrue(self.api.open(str(self.flp))["ok"])
         self.assertEqual(self.api.appearance(2), 2)
+        self.assertTrue(self.api.sidebar_compact(True))
+        self.assertTrue(self.api.window_topmost(True))
         fresh = webui.Api()
+        fresh._window = SimpleNamespace(on_top=webui.live.setting("topmost", False))
         self.assertEqual(fresh.appearance(), 2)
         self.assertEqual(fresh.appearance(99), 2)
+        self.assertTrue(fresh.sidebar_compact())
+        self.assertTrue(fresh.window_topmost())
+        self.assertFalse(fresh.window_topmost(False))
+        self.assertFalse(webui.live.setting("topmost"))
+        self.assertTrue(fresh.sidebar_compact())
+        self.assertEqual(fresh.appearance(), 2)
         self.assertEqual([p["name"] for p in fresh.projects()], ["First.flp"])
+
+    def test_preferences_report_failed_writes_and_do_not_leave_window_pinned(self):
+        self.api._window.on_top = False
+        with patch.object(webui.live.storage, "atomic_write", side_effect=PermissionError()):
+            for change in (lambda: self.api.window_topmost(True), lambda: self.api.appearance(1),
+                           lambda: self.api.sidebar_compact(True)):
+                with self.assertRaisesRegex(OSError, "settings.json"):
+                    change()
+        self.assertFalse(self.api._window.on_top)
 
     def test_native_incoming_drop_only_passes_a_single_project_path(self):
         window = self.api._window

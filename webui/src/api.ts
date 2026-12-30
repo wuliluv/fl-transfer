@@ -43,6 +43,7 @@ export interface Bridge {
   log_ui_error(message: string): Promise<void>;
   projects(): Promise<ProjectView[]>;
   appearance?(theme?: number): Promise<number>;
+  sidebar_compact?(enabled?: boolean): Promise<boolean>;
   favorites(): Promise<FavoriteView[]>;
   current(): Promise<OpenedProject>;
   open(path: string): Promise<OpenedProject>;
@@ -53,7 +54,7 @@ export interface Bridge {
   drag_favorite(path: string, key: string): Promise<SendResult>;
   drag_asset(path: string, key: string, targetPath: string, alternate: boolean, saved: boolean): Promise<SendResult>;
   link_target(clear: boolean): Promise<SendResult & { name?: string }>;
-  route_status(): Promise<{ installed: boolean; connected: boolean; error?: string }>;
+  route_status(): Promise<{ installed: boolean; connected: boolean; upgrade?: boolean; error?: string }>;
   install_route_helper(): Promise<SendResult>;
   drag_routes(path: string, key: string, saved: boolean): Promise<SendResult>;
   use_routes(path: string, key: string, saved: boolean, merge: boolean): Promise<SendResult & { count?: number; first?: number }>;
@@ -69,6 +70,9 @@ export interface Bridge {
   pick_project(): Promise<{ ok: boolean; path?: string; name?: string; error?: string }>;
   open_file(): Promise<OpenedProject | { ok: false; error?: string }>;
   drag_cancel(token: string): Promise<void>;
+  check_update(): Promise<{ current: string; available?: string; error?: string }>;
+  open_release(tag: string): Promise<boolean>;
+  window_topmost(enabled?: boolean): Promise<boolean>;
   window_minimize(): Promise<void>;
   window_toggle_maximize(): Promise<string>;
   window_close(): Promise<void>;
@@ -153,6 +157,9 @@ const fakeBridge: Bridge = {
   async open_log_folder() { return { ok: false, error: "请在桌面窗口中打开日志。" }; },
   async log_ui_error() {},
   async export_logs() { return { ok: false, cancelled: true }; },
+  async check_update() { return { current: "dev" }; },
+  async open_release() { return false; },
+  async window_topmost(enabled) { return !!enabled; },
   async window_minimize() {},
   async window_toggle_maximize() { return "maximized"; },
   async window_close() {},

@@ -19,6 +19,7 @@ const paths = {
   merge: "M5 20v-3c0-5 7-5 7-10V3m7 17v-3c0-5-7-5-7-10M8 7l4-4 4 4",
   close: "M5 5l14 14M19 5 5 19",
   minimize: "M4 12h16",
+  pin: "M8 3h8M9 3v5.6c0 1.1-.5 2.1-1.4 2.9L5 14v1h14v-1l-2.6-2.5A3.9 3.9 0 0 1 15 8.6V3M12 15v6",
   maximize: "M5 5h14v14H5z",
   restore: "M8 8V4h12v12h-4M4 8h12v12H4z",
   check: "M4 12.5 9.5 18 20 6.5",

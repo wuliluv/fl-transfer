@@ -55,6 +55,14 @@ def installed() -> list[Path]:
     return folders
 
 
+def upgrade_available(folders: list[Path]) -> bool:
+    """Offer an update only for our own standalone controller."""
+    if len(folders) != 1 or folders[0].name != "FLTransfer":
+        return False
+    current = (folders[0] / DEVICE).read_bytes().replace(b"\r\n", b"\n")
+    return current.startswith(SIGNATURE) and current != controller_source(folders[0])
+
+
 def saved_count(path: Path) -> int | None:
     """Read only the fixed mixer header of snapshots created by routing._blank."""
     try:
@@ -136,30 +144,51 @@ def wait(folder: Path, pid: int, token: str, timeout: float, *, armed=False) -> 
         time.sleep(0.025)
 
 
+def _post(path: Path, pid: int, token: str, tracks: list[dict] | None) -> None:
+    data = {"protocol": 1, "token": token, "pid": pid, "expires": time.time() + 150,
+            "tracks": tracks, "probe": tracks is None}
+    storage.atomic_write(path, json.dumps(data, ensure_ascii=True).encode("ascii"))
+
+
 @contextmanager
 def request(pid: int, token: str, tracks: list[dict] | None = None):
+    """Reserve the controller, then publish the real job only after OLE returns.
+
+    FL can call OnIdle inside a plugin's loader. At that point all strip names
+    may already be visible, but mixer setters can still be ignored or undone.
+    A separate probe token also keeps older controllers idle during the drop.
+    """
     folders = installed()
     if not folders:
         raise TransferError("请先点击「安装路由助手」，按提示在 FL 中启用一次。")
-    data = {"protocol": 1, "token": token, "pid": pid, "expires": time.time() + 150,
-            "tracks": tracks, "probe": tracks is None}
+    probe = secrets.token_hex(6) if tracks is not None else token
     for folder in folders:
         path = folder / "ft-request.json"
         pending = _read(path)
         if pending.get("pid") == pid and pending.get("expires", 0) > time.time():
             raise TransferError("正在处理另一次路由拖放，请稍后再试。")
-        storage.atomic_write(path, json.dumps(data, ensure_ascii=True).encode("ascii"))
+        _post(path, pid, probe, None)
         try:
-            reply = wait(folder, pid, token, 0.85, armed=True)
-            if reply:
-                if tracks and "limit" in reply and len(tracks) > reply["limit"]:
-                    raise TransferError(f"请先在 FL 混音台中准备至少 {len(tracks)} 条连续空轨。")
-                yield folder
-                return
+            reply = wait(folder, pid, probe, 0.85, armed=True)
+            if not reply:
+                continue
+            if tracks and "limit" in reply and len(tracks) > reply["limit"]:
+                raise TransferError(f"请先在 FL 混音台中准备至少 {len(tracks)} 条连续空轨。")
+
+            def finish() -> dict:
+                current = _read(path)
+                if tracks is None or current.get("token") != probe or current.get("pid") != pid:
+                    raise TransferError("路由请求已变更，未接线。请检查混音台。")
+                _post(path, pid, token, tracks)
+                return wait(folder, pid, token, 20)
+
+            yield finish
+            return
         finally:
             for name in ("ft-request.json", "ft-result.json"):
                 current = folder / name
-                if _read(current).get("token") == token:
+                state = _read(current)
+                if state.get("token") in (probe, token) and state.get("pid") == pid:
                     current.unlink(missing_ok=True)
     raise TransferError(OFFLINE)
 
