@@ -59,38 +59,56 @@ function Blank({ icon, text, reset }: { icon: Symbol; text: string; reset?: () =
     {reset && <button className="link" onClick={reset}>清除搜索</button>}</div>;
 }
 
-function RouteHelper({ api, running }: { api: Bridge; running: boolean }) {
+function RouteHelper({ api }: { api: Bridge }) {
   const [state, setState] = useState<Awaited<ReturnType<Bridge["route_status"]>>>();
-  const [checking, setChecking] = useState(false);
-  const check = useCallback(async (install = false) => {
-    setChecking(true);
-    try {
-      if (install) {
-        const result = await api.install_route_helper();
-        if (!result.ok) { setState({ installed: false, connected: false, error: result.error }); return; }
-      }
-      setState(await api.route_status());
-    } catch (e) {
-      setState({ installed: false, connected: false, error: String(e) });
-    } finally { setChecking(false); }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    let timer = 0;
+    async function poll() {
+      try {
+        const result = await api.route_status();
+        if (alive) {
+          setState(old => old?.stage === result.stage && old?.connected === result.connected &&
+            old?.error === result.error && old?.port === result.port ? old : result);
+          if (result.connected) setError("");
+        }
+      } catch (e) {
+        if (alive) setState({ installed: false, connected: false, stage: "error", error: String(e) });
+      } finally { if (alive) timer = window.setTimeout(poll, 1000); }
+    }
+    void poll();
+    return () => { alive = false; window.clearTimeout(timer); };
   }, [api]);
-  useEffect(() => { void check(); }, [check]);
-  const upgrade = state?.upgrade;
-  const waiting = state?.installed && !running && !upgrade;
-  const connected = running && state?.connected;
+  const stage = state?.stage || (state?.connected ? "ready" : "connecting");
+  const titles: Record<string, string> = {
+    ready: "路由助手已连接", waiting: "等待 FL Studio 启动", connecting: "正在连接路由助手…",
+    starting: "正在准备路由助手…", missing: "需要虚拟 MIDI 输入", setup: "正在安装 MIDI 组件…",
+    shared: "等待专用 MIDI 输入", multiple: "请保留一个 FL 窗口", blocked: "等待 FL 就绪",
+    in_use: "路由助手正在使用中", rescan: "等待 FL 加载控制器", error: "路由助手未连接", stopped: "助手已退出",
+  };
+  async function act() {
+    setBusy(true);
+    setError("");
+    try {
+      const reply = await (stage === "missing" ? api.install_route_driver() : api.install_route_helper());
+      if (!reply.ok) setError(reply.error || "连接失败，请重试。");
+      else setState(await api.route_status());
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
   return <div className="route-helper">
     <div>
-      <span className={"route-led" + (connected ? " ready" : "")}/>
-      <strong>{checking ? "正在检查路由助手…" : upgrade ? "路由助手有更新" : waiting ? "等待 FL Studio 启动" : connected ? "路由助手已连接" :
-        state?.installed ? "等待 FL 启用助手" : "首次拖放需要路由助手"}</strong>
-      <span>从落点起会替换连续轨道，请拖到第一条空轨，避开 Master。</span>
-      {!connected && !waiting && <button disabled={checking} className="secondary" onClick={() => void check(!!upgrade || !state?.installed)}>
-        {upgrade ? "更新路由助手" : state?.installed ? "重新检测" : "安装路由助手"}</button>}
+      <span className={"route-led" + (state?.connected ? " ready" : "")}/>
+      <strong role="status">{titles[stage] || titles.connecting}</strong>
+      <span>{stage === "waiting" ? "打开目标工程后会自动连接，无需手动检测。" :
+        stage === "ready" ? "从落点起会替换连续轨道，请拖到第一条空轨，避开 Master。" : ""}</span>
+      {["missing", "shared", "error", "rescan"].includes(stage) &&
+        <button disabled={busy} className="secondary" onClick={() => void act()}>
+          {stage === "missing" ? "安装 loopMIDI" : "重新连接"}</button>}
     </div>
-    {state && !waiting && !connected && <p>{state.error && state.error + " "}
-      {upgrade ? "新版会等插件加载完成再接线。更新后请保存工程并重启 FL Studio。" :
-        state.installed ? "在 FL 中按 F10，重新扫描 MIDI 设备。选一个空闲输入，打开 Enable，控制器类型选 FL Transfer Routes。没有空闲输入时，可用 loopMIDI 新建 FL Transfer 端口。" :
-        "助手使用 FL 自带的 MIDI 脚本功能，无需 MCP。安装不会改动其他控制器。"}</p>}
+    {(error || state?.error) && <p>{error || state?.error}</p>}
   </div>;
 }
 
@@ -523,11 +541,9 @@ export default function App() {
             <small className="result-count">{q ? "匹配 " : "共 "}{resultCount} {mixer ? "条" : "项"}</small>
           </div>
           <div key={mixer ? (showRoutes ? "routes" + routeRoot : "inserts") : page} ref={scroller} className="scroller">
-            {/* Recheck when FL starts, exits or changes process. A normal target poll must not interrupt a drag. */}
-            {!mac && api && target && ((mixer && showRoutes && !!routes.length) ||
+            {!mac && api && ((mixer && showRoutes) ||
               (page === "favorites" && bookmarks.some(f => f.kind === "routes"))) &&
-              <RouteHelper key={target.running ? target.target?.pid ?? "running" : "offline"}
-                api={api} running={target.running}/>}
+              <RouteHelper api={api}/>}
             {mixer && opened?.routingWarning && <p className="route-warning" role="alert">{opened.routingWarning}</p>}
             {mixer && showRoutes && !!routeRoot && <div className="route-focus">
               <span className="ellipsis">轨道 {routeRoot} · {opened?.mixer[routeRoot]?.label}</span>

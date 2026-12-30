@@ -924,6 +924,14 @@ class App:
             self.draw_notes(clip, bx0, by0, bx1, by1, rgb(ink), rgb(mix(body, (255, 255, 255), 0.05)))
         elif clip.kind == "audio":
             self.draw_wave(clip, wave, bx0, by0, bx1, by1, rgb(ink), rgb(sub_ink), rgb(body))
+        elif clip.curve:
+            coords = [(bx0 + 5 + t * (bx1 - bx0 - 10), by1 - 5 - y * (by1 - by0 - 10), dot)
+                      for t, y, dot in clip.curve]
+            cv.create_line(*[v for x, y, _ in coords for v in (x, y)], fill=rgb(ink), width=2)
+            if clip.point_count <= 24:
+                for x, y, dot in coords:
+                    if dot:
+                        cv.create_oval(x-2, y-2, x+2, y+2, fill=rgb(body), outline=rgb(ink))
         else:
             cv.create_text(bx0 + 8, (by0 + by1) // 2, text=self.fit(clip.detail, self.f_small, x1 - x0 - 16),
                            anchor="w", fill=rgb(sub_ink), font=self.f_small)

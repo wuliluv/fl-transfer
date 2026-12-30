@@ -15,6 +15,36 @@ _ft_next = 0
 _ft_done = ""
 _ft_pending = None
 _ft_running = False
+_ft_awake = 0
+_ft_managed = False
+_ft_seen = ""
+
+
+def _ft_watch(now):
+    """Answer only the app's renewable session. No mixer writes from a heartbeat."""
+    global _ft_seen, _ft_awake, _ft_managed
+    try:
+        # FL owns OnIdle. Without the app, leave the script dormant, including
+        # after an interrupted session. Old clients can still issue a direct probe.
+        signal = _ft_dir + "/ft-session.json"
+        stamp = _ft_os.stat(signal).st_mtime_ns
+        if stamp == _ft_seen:
+            return
+        with open(signal, "r", encoding="utf-8") as stream:
+            signal = _ft_json.load(stream)
+        if signal.get("pid") != _ft_pid or not 0 < signal.get("until", 0) - _ft_time.time() <= 30:
+            _ft_awake = 0
+            return
+        _ft_seen = stamp
+        _ft_managed = True
+        _ft_awake = now + 18
+        error = _ft_capability_error()
+        reply = {"token": signal["token"], "pid": _ft_pid, "error": error}
+        with open(_ft_dir + "/ft-online.json", "w", encoding="utf-8") as stream:
+            _ft_json.dump(reply, stream)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        _ft_awake = 0
+        _ft_seen = ""
 
 
 def _ft_reply(data):
@@ -106,6 +136,15 @@ def _ft_confirmed(first, edges):
             "sidechains": sum(1 for _, outputs in edges for dest in outputs if dest and not outputs[dest])}
 
 
+def _ft_capability_error():
+    for name in ("getRouteSendActive", "getRouteToLevel", "setRouteToLevel", "setRouteTo",
+                 "afterRoutingChanged", "getPluginMuteState", "setPluginMuteState", "setPluginMixLevel",
+                 "setEqGain", "setEqFrequency", "setEqBandwidth", "setTrackStereoSep", "getTrackCount"):
+        if not hasattr(_ft_mixer, name):
+            return "当前 FL Studio 缺少 MIDI 接口 " + name + "，请更新 FL Studio。"
+    return ""
+
+
 def _ft_poll():
     global _ft_pending, _ft_done
     try:
@@ -127,11 +166,9 @@ def _ft_poll():
         m = _ft_mixer
         limit = m.getTrackCount()
         if not _ft_pending or _ft_pending["token"] != token:
-            for name in ("getRouteSendActive", "getRouteToLevel", "setRouteToLevel", "setRouteTo",
-                         "afterRoutingChanged", "getPluginMuteState", "setPluginMuteState", "setPluginMixLevel",
-                         "setEqGain", "setEqFrequency", "setEqBandwidth", "setTrackStereoSep"):
-                if not hasattr(m, name):
-                    raise RuntimeError("FL Studio MIDI API: " + name)
+            missing = _ft_capability_error()
+            if missing:
+                raise RuntimeError(missing)
             if job.get("probe") is True:
                 _ft_done = token
                 _ft_reply({"token": token, "ok": True, "pid": _ft_pid, "limit": limit})
@@ -191,7 +228,7 @@ def _ft_poll():
 
 
 def OnIdle():
-    global _ft_next, _ft_running
+    global _ft_next, _ft_running, _ft_pending
     if _ft_previous_idle:
         _ft_previous_idle()
     if _ft_running:
@@ -199,8 +236,15 @@ def OnIdle():
     try:
         now = _ft_time.monotonic()
         if now >= _ft_next:
-            _ft_next = now + 0.08
             _ft_running = True
+            _ft_watch(now)
+            if _ft_managed and now >= _ft_awake:
+                # Our application closed, FL changed, or the lease expired.
+                # Ignore even unfinished jobs until a new session starts.
+                _ft_pending = None
+                _ft_next = now + 0.6
+                return
+            _ft_next = now + (0.08 if now < _ft_awake or _ft_pending else 0.5)
             _ft_poll()
     except Exception:
         # An unreadable request must not stop the host controller's callbacks.

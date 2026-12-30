@@ -22,7 +22,8 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, presets, route_bridge, routing, samples, updates
+from . import (diagnostics, export, favorites, flp, live, mac_transfer, macos, mixer, model, native_drag, presets,
+               route_bridge, route_session, routing, samples, updates)
 from .flp import FLPError
 from .favorites import Favorite
 from .favorites import load as load_favorites
@@ -129,6 +130,7 @@ class Api:
         self._update_result = ""
         self._window = None
         self._insert_lock = threading.Lock()
+        self._routes: route_session.RouteSession | None = None
         self._send_lock = threading.Lock()
         self._drag: tuple[str, threading.Event] | None = None
         self._pinned: tuple[tuple[int, int, str], str] | None = None
@@ -394,7 +396,9 @@ class Api:
         return presets.prepared(src).materialize(key)
 
     def route_status(self) -> dict:
-        """Probe only on entering the routes view or an explicit refresh."""
+        """The normal WebView reads the worker snapshot. Standalone API callers can still probe."""
+        if self._routes:
+            return self._routes.status()
         installed = False
         try:
             folders = route_bridge.installed()
@@ -409,8 +413,17 @@ class Api:
         except (OSError, live.LiveError, FLPError) as exc:
             return {"installed": installed, "connected": False, "error": str(exc)}
 
-    @diagnostics.action("路由", "安装独立路由助手")
+    @diagnostics.action("路由", "准备虚拟 MIDI 输入")
+    def install_route_driver(self) -> dict:
+        if sys.platform != "win32" or self._routes is None:
+            return {"ok": False, "error": "请在 Windows 桌面版中操作。"}
+        return self._routes.install_driver()
+
+    @diagnostics.action("路由", "重新连接路由助手")
     def install_route_helper(self) -> dict:
+        if self._routes:
+            self._routes.retry()
+            return {"ok": True}
         if sys.platform != "win32":
             return {"ok": False, "error": "路由直拖目前支持 Windows。"}
         try:
@@ -430,7 +443,11 @@ class Api:
             if not self._send_lock.acquire(blocking=False):
                 return {"ok": False, "error": "请先等待 FL 完成本次发送。"}
             try:
-                return self._drag_routes(path, key, saved)
+                if not self._routes:
+                    return self._drag_routes(path, key, saved)
+                # A periodic legacy probe must never be mistaken for another drag.
+                with self._routes.gate:
+                    return self._drag_routes(path, key, saved)
             finally:
                 self._send_lock.release()
         except Exception as exc:
@@ -440,11 +457,12 @@ class Api:
 
     def _drag_routes(self, path: str, key: str, saved: bool) -> dict:
         hwnd, pid, _ = live.pattern_window()
+        peer = self._routes.require(pid) if self._routes else None
         raw, name = self._route_asset(path, key, saved)
         token = secrets.token_hex(6)
         payload, tracks = route_bridge.bundle(raw, token)
         diagnostics.write("路由", f"{name} · {len(tracks)} 轨 · {'收藏' if saved else key} · FL {pid}")
-        with route_bridge.request(pid, token, tracks) as finish:
+        with route_bridge.request(pid, token, tracks, folder=peer) as finish:
             live.pattern_window(pid, hwnd)
             if not saved and (self._source is None or self._source.path != path):
                 return {"ok": False, "cancelled": True}
@@ -1070,6 +1088,7 @@ def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: boo
             "whyNot": clip.why_not, "notes": flat, "length": clip.length, "automation": automation,
             "sample": clip.sample, "sampleName": clip.sample_name, "sampleReason": clip.sample_reason,
             "sampleOriginal": clip.sample_original,
+            **({"curve": clip.curve, "pointCount": clip.point_count} if clip.curve else {}),
             "starred": starred,
             "noteChannels": len(clip.channels)}
 
@@ -1123,6 +1142,9 @@ def run_window(api: Api, *, check=None) -> int:
     scratch = tempfile.TemporaryDirectory(prefix="FLTransfer-drag-", ignore_cleanup_errors=True)
     export._session_root = Path(scratch.name)
     try:
+        if sys.platform == "win32" and check is None:
+            api._routes = route_session.RouteSession()
+            api._routes.start()
         api._window = webview.create_window(
             "FL Transfer", url, js_api=api, width=1180, height=790, min_size=(680, 500),
             on_top=live.setting("topmost", False) is True,
@@ -1140,6 +1162,8 @@ def run_window(api: Api, *, check=None) -> int:
     finally:
         api._drag_cancel()
         api._updater.cancel()
+        if api._routes:
+            api._routes.close()
         if sys.platform == "darwin" and api._window is not None:
             from . import macos_drag
             macos_drag.uninstall(api._window)

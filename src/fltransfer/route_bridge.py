@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import time
 from contextlib import contextmanager
@@ -12,11 +13,20 @@ from .transfer import TransferError
 
 DEVICE = "device_FLTransfer.py"
 SIGNATURE = b"# name=FL Transfer Routes\n# supportedDevices=FL Transfer\n# Installed by FL Transfer."
-OFFLINE = "路由助手未连接。请在 FL 的 F10 → MIDI 输入中启用 FL Transfer Routes，再重试。"
+OFFLINE = "路由助手未连接。请查看「混音台 → 路由组合」中的连接状态，等助手就绪后再拖。"
 
 
 def hardware() -> Path:
-    roots = [Path(path) / "FL Studio" for _, path in export.fl_registry_paths("Shared data")]
+    roots = []
+    for _, path in export.fl_registry_paths("Shared data"):
+        base = Path(path)
+        roots.append(base if base.name.casefold() == "fl studio" else base / "FL Studio")
+    if os.name == "nt":
+        import ctypes
+        # The shell's Documents can be on OneDrive, another drive or a localized path.
+        documents = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, documents) == 0 and documents.value:
+            roots.append(Path(documents.value) / "Image-Line" / "FL Studio")
     roots.append(Path.home() / "Documents" / "Image-Line" / "FL Studio")
     root = next((p for p in roots if (p / "Settings").is_dir()), None)
     if not root:
@@ -37,7 +47,7 @@ def install() -> Path:
         previous = path.read_bytes()
         if previous == body:
             return path
-        if not previous.startswith(SIGNATURE):
+        if not previous.replace(b"\r\n", b"\n").startswith(SIGNATURE):
             raise TransferError("同名控制器已存在，未覆盖。请先备份并移走它。")
         storage.atomic_write(path.with_suffix(".py.bak"), previous)
     storage.atomic_write(path, body)
@@ -151,16 +161,16 @@ def _post(path: Path, pid: int, token: str, tracks: list[dict] | None) -> None:
 
 
 @contextmanager
-def request(pid: int, token: str, tracks: list[dict] | None = None):
+def request(pid: int, token: str, tracks: list[dict] | None = None, *, folder: Path | None = None):
     """Reserve the controller, then publish the real job only after OLE returns.
 
     FL can call OnIdle inside a plugin's loader. At that point all strip names
     may already be visible, but mixer setters can still be ignored or undone.
     A separate probe token also keeps older controllers idle during the drop.
     """
-    folders = installed()
+    folders = [folder] if folder else installed()
     if not folders:
-        raise TransferError("请先点击「安装路由助手」，按提示在 FL 中启用一次。")
+        raise TransferError(OFFLINE)
     probe = secrets.token_hex(6) if tracks is not None else token
     for folder in folders:
         path = folder / "ft-request.json"
@@ -193,6 +203,6 @@ def request(pid: int, token: str, tracks: list[dict] | None = None):
     raise TransferError(OFFLINE)
 
 
-def connected(pid: int) -> bool:
-    with request(pid, secrets.token_hex(6)):
+def connected(pid: int, folder: Path | None = None) -> bool:
+    with request(pid, secrets.token_hex(6), folder=folder):
         return True

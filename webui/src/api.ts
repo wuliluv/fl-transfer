@@ -60,7 +60,8 @@ export interface Bridge {
   drag_favorite(path: string, key: string): Promise<SendResult>;
   drag_asset(path: string, key: string, targetPath: string, alternate: boolean, saved: boolean): Promise<SendResult>;
   link_target(clear: boolean): Promise<SendResult & { name?: string }>;
-  route_status(): Promise<{ installed: boolean; connected: boolean; upgrade?: boolean; error?: string }>;
+  route_status(): Promise<{ installed: boolean; connected: boolean; stage?: string; port?: string; error?: string }>;
+  install_route_driver(): Promise<SendResult>;
   install_route_helper(): Promise<SendResult>;
   drag_routes(path: string, key: string, saved: boolean): Promise<SendResult>;
   use_routes(path: string, key: string, saved: boolean, merge: boolean): Promise<SendResult & { count?: number; first?: number }>;
@@ -148,6 +149,7 @@ const fakeBridge: Bridge = {
   async drag_favorite() { return { ok: false, cancelled: true }; },
   async route_status() { return { installed: true, connected: true }; },
   async install_route_helper() { return { ok: true }; },
+  async install_route_driver() { return { ok: true }; },
   async drag_routes() { return { ok: false, cancelled: true, route: true }; },
   async use_routes() { return { ok: false, cancelled: true }; },
   async target() { return { running: true, target: { name: "demo.flp", channels: 27, nextChannel: 27, nextPattern: 12, pid: 1 } }; },

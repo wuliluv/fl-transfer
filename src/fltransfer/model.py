@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import export, flp, mixer, samples
+from . import automation, export, flp, mixer, samples
 from .flp import Project
 from .transfer import (AUDIO_CLIP, AUTOMATION, PLUGIN, SAMPLER, Layout, Transfer, TransferError,
                        default_output, pattern_channel_order)
@@ -42,6 +42,8 @@ class Clip:
     sample_name: str = ""       # audio: file name stored in the project
     sample_reason: str = ""     # preview unavailable, independent of transfer eligibility
     sample_original: str = ""
+    curve: tuple[automation.Point, ...] = ()
+    point_count: int = 0
 
 
 class Source:
@@ -144,11 +146,17 @@ class Source:
                 out.append(Clip(r.key, "audio", r.name, KIND_LABEL[kind], c.get("color"), True, "",
                                 sample=sample, sample_name=stored, sample_reason=reason,
                                 sample_original=c["sample"] if reason else ""))
-            elif kind in (SAMPLER, PLUGIN, AUTOMATION):
+            elif kind == AUTOMATION:
+                raw = next((e.data for e in self.project.events[c["start"]:c["end"]]
+                            if e.id == flp.CH_AUTOMATION), b"")
+                count, curve = automation.preview(raw)
+                out.append(Clip(r.key, "plugin", r.name, "自动化", c.get("color"), True,
+                                curve=curve, point_count=count))
+            elif kind in (SAMPLER, PLUGIN):
                 if kind == PLUGIN:
                     detail = c["internal"] or "插件"
                 else:
-                    detail = "空采样器" if kind == SAMPLER else KIND_LABEL.get(kind, "自动化")
+                    detail = "空采样器"
                 out.append(Clip(r.key, "plugin", r.name, detail, c.get("color"), True))
             else:
                 out.append(Clip(r.key, "other", r.name, r.detail, c.get("color"), False, r.why_not))

@@ -4,6 +4,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import type { Bridge } from "./api";
 import Icon from "./Icon";
 import { Glass } from "./liquid/Glass";
+import AutomationStrip from "./AutomationStrip";
 import NoteStrip from "./NoteStrip";
 import WaveStrip from "./WaveStrip";
 import type { ClipView, FavoriteView, InsertView, RouteGroup, SendResult } from "./types";
@@ -233,7 +234,7 @@ const Figure = memo(function Figure({ clip, api, color, playable, playing }: {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const audio = clip.kind === "audio";
-  const preview = !!clip.notes.length || (audio && !!clip.sample);
+  const preview = !!clip.notes.length || !!clip.curve?.length || (audio && !!clip.sample);
   useEffect(() => {
     if (!preview || ready) return;
     const element = ref.current!;
@@ -243,9 +244,10 @@ const Figure = memo(function Figure({ clip, api, color, playable, playing }: {
   }, [preview, ready]);
   return <div className={"figure" + (playable ? " playable" : "") + (playing ? " playing" : "")} ref={ref}
       title={playable ? (playing ? "停止试听" : "单击试听 · 按住拖动") : undefined}>
-    {!preview ? (audio ? <MissingSample clip={clip}/> : <span className="placeholder ellipsis">{clip.detail}</span>) :
+    {!preview ? (audio ? <MissingSample clip={clip}/> : <span className="placeholder ellipsis">{clip.automation ? "暂无曲线预览" : clip.detail}</span>) :
       ready && (clip.notes.length ?
-        <NoteStrip clip={clip} ink={color}/> :
+        <NoteStrip clip={clip} ink={color}/> : clip.curve?.length ?
+        <AutomationStrip clip={clip} ink={color}/> :
         <WaveStrip api={api} sample={clip.sample} ink={color}/>)}
     {playing && <Playhead audio={playing}/>}
     {playable && <span className="play-icon" aria-hidden="true"><Icon name={playing ? "stop" : "play"} size={14} filled/></span>}
@@ -297,7 +299,7 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
       <Figure clip={clip} api={api} color={color} playable={!!audition} playing={playing}/>
       <div className="clip-foot">
         <span>{label}</span>
-        <span className="ellipsis">{isPattern || isAudio ? detail : clip.key.slice(1).padStart(2, "0")}</span>
+        <span className="ellipsis">{isPattern || isAudio ? detail : clip.automation && clip.pointCount ? clip.pointCount + " 个控制点" : clip.key.slice(1).padStart(2, "0")}</span>
       </div>
     </button>
     <button className={"icon-btn star" + (clip.starred ? " starred" : "")} disabled={disabled}

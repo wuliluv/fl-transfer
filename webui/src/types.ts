@@ -21,6 +21,8 @@ export interface ClipView {
   noteChannels?: number;
   length: number;
   automation: boolean;
+  curve?: [number, number, boolean][];
+  pointCount?: number;
   sample: string;
   sampleName: string;
   sampleReason?: string;
