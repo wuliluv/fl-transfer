@@ -134,6 +134,72 @@ class MidiRoutes(unittest.TestCase):
             with self.assertRaisesRegex(TransferError, "未连接"):
                 bridge.connected(os.getpid())
 
+    def test_partial_and_duplicate_drops_never_rewire_or_rename_strips(self):
+        self.assertTrue(self.poll()["armed"])
+        self.mark(6, 2)  # Only two inserts left for a three-track group.
+        self.assertTrue(self.poll()["armed"])
+        self.mark(2)
+        self.assertFalse(self.poll()["ok"])
+        self.m.setRouteTo.assert_not_called()
+        self.m.setRouteToLevel.assert_not_called()
+        self.m.setTrackVolume.assert_not_called()
+        self.m.setTrackName.assert_not_called()
+
+    def test_cancelled_markers_are_ignored_on_the_next_drop(self):
+        self.assertTrue(self.poll()["armed"])
+        self.mark(1)
+        (self.folder / "ft-request.json").unlink()
+        self.device_code["_ft_next"] = 0
+        self.device_code["OnIdle"]()
+        token = "0123456789ab"
+        self.assertTrue(self.poll(token=token)["armed"])
+        self.assertTrue(self.poll(token=token)["armed"])
+        self.m.setRouteTo.assert_not_called()
+        self.names[5:8] = [f"FT{token}-{i}" for i in (1, 2, 3)]
+        result = self.poll(token=token)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["first"], 5)
+        self.assertEqual(self.names[1:4], [f"FT{TOKEN}-{i}" for i in (1, 2, 3)])
+        self.assertEqual(self.names[5:8], ["Track 1", "Track 2", "Track 3"])
+
+    def test_missing_or_changed_fl_and_insufficient_capacity_block_the_drag(self):
+        api = webui.Api()
+        api._source = model.Source(str(self.path))
+        window = (80, 60, "Target.flp - FL Studio")
+        other = (81, 61, "Other.flp - FL Studio")
+        ready = {"armed": True, "limit": 7}
+        with patch.object(sys, "platform", "win32"), patch.object(live, "fl_windows") as windows, \
+                patch.object(bridge, "wait") as wait, patch.object(native_drag, "drag_file") as drag:
+            for before, after, response, message in (
+                ([], [], ready, live.FL_NOT_RUNNING),
+                ([window, other], [], ready, live.MULTIPLE_FL),
+                ([window], [other], ready, "已切换"),
+                ([window], [window], {"armed": True, "limit": 2}, "至少 3 条连续空轨"),
+                ([window], [window], {}, "未连接"),
+            ):
+                with self.subTest(before=before, after=after, response=response):
+                    windows.side_effect = [before, after]
+                    wait.return_value = response
+                    result = api.drag_routes(str(self.path), "r1", False)
+                    self.assertFalse(result["ok"])
+                    self.assertIn(message, result["error"])
+                    self.assertFalse(any(self.folder.glob("ft-*.json")))
+                    drag.assert_not_called()
+
+    def test_busy_and_superseded_requests_are_preserved(self):
+        path = self.folder / "ft-request.json"
+        path.write_text(json.dumps(self.job), "utf-8")
+        token = "0123456789ab"
+        with self.assertRaisesRegex(TransferError, "另一次"):
+            with bridge.request(os.getpid(), token, self.tracks):
+                self.fail("a busy controller cannot accept another drag")
+        self.assertEqual(bridge._read(path), self.job)
+        path.unlink()
+        with patch.object(bridge, "wait", return_value={"armed": True, "limit": 7}):
+            with bridge.request(os.getpid(), token, self.tracks):
+                path.write_text(json.dumps(self.job), "utf-8")
+        self.assertEqual(bridge._read(path), self.job)
+
     def test_saved_count_excludes_master_and_current(self):
         self.path.write_bytes(self.raw)
         self.assertEqual(bridge.saved_count(self.path), 3)

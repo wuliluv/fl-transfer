@@ -71,9 +71,21 @@
 3. 只打开一个目标 FL 窗口，按 `F9` 打开混音台。根据卡片标出的轨数准备连续空轨，按住卡片拖到第一条空轨。例如把 4 轨组合拖到 Insert 8，就会使用 Insert 8–11。**这几条轨道原有的效果链和发送会被替换，请避开 Master 和已有内容的轨道。**
 4. 看到起始轨道、跨轨连线数和侧链数后，检查效果链，再自行保存目标工程。助手不自动保存目标文件。若接收不完整，请先检查并撤销已导入的部分，再重试。`Ctrl + L` 可查看日志。
 
-**Windows 实测**　使用 v1.5.2 发布版，将 Drum mix 组合直接拖到 FL Studio 2026（26.2.2.5885）的第 8 轨。保存后退出 FL，重开再保存。第 8–14 轨的 11 个效果器、11 条跨轨连线（含 2 条侧链）、发送量和 224 个轨道参数均与来源一致。Master 和其他轨道未改变。
+路由直拖使用 [FL 的 MIDI 脚本接口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)。单轨 `.fst` 拖放无需安装助手。
 
-路由直拖使用 [FL 的 MIDI 脚本接口](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)。本次实拖使用接入已有控制器的助手和 FL 自带效果器。独立助手另做了连线和保存重开测试。其他 FL 版本与第三方插件的表现还需验证。单轨 `.fst` 拖放无需安装助手。
+<details>
+<summary>Windows 实拖验证记录和已测插件</summary>
+
+在 Windows 的 FL Studio 2026（26.2.2.5885）里完成了两轮跨窗口鼠标拖放。每轮都保存工程、退出 FL、重新打开并再次保存。两次读回的效果器状态、轨道参数和发送量均与来源一致，Master 和目标范围外的混音轨保持原样。
+
+| 测试方式 | 实际落点 | 核对结果 |
+| --- | --- | --- |
+| v1.5.2 发布版，助手接入已有控制器，拖入 Drum mix | 第 8–14 轨 | 11 个效果器、224 个轨道参数、11 条跨轨连线，其中 2 条侧链 |
+| 独立助手，未加载 MCP。移走来源 ZIP 后，从收藏连续拖入 3 组 | 第 8–10、11–13、14–15 轨 | 12 个效果器、256 个轨道参数、7 条跨轨连线，其中 3 条侧链 |
+
+第二轮使用带连接灯修复的 v1.5.2 本机副本。实拖覆盖 OTT（VST2）、kHs Delay、kHs Gain、ValhallaSupermassive（VST3）和 Surge XT Effects（CLAP）。另在 FL 中自动导入 9 次，涵盖整组、下游分支和收藏，也测了 OTT（VST3）以及落在最后两条空轨的情况。测试核对的是工程中保存的状态，未比对音频渲染结果。
+
+</details>
 
 助手位于 FL 用户数据目录的 `Settings/Hardware/FLTransfer/device_FLTransfer.py`。如需移除，先在 MIDI 设置中取消该输入的控制器分配，再删除该脚本。安装助手不会修改其他控制器或自行更改 MIDI 分配。
 
