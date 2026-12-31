@@ -218,6 +218,7 @@ class GuiInstallTests(unittest.TestCase):
         app = gui.App.__new__(gui.App)
         app.sending = False
         app.source = Mock()
+        app.source.needs_target.return_value = True
         app.root = Mock()
         app.midi_only = SimpleNamespace(get=lambda: False)
         app.chosen = Mock()

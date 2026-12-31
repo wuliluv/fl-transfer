@@ -8,10 +8,10 @@ from pathlib import Path
 
 from . import automation, export, flp, mixer, samples
 from .flp import Project
-from .transfer import (AUDIO_CLIP, AUTOMATION, PLUGIN, SAMPLER, Layout, Transfer, TransferError,
+from .transfer import (AUDIO_CLIP, AUTOMATION, LAYER, PLUGIN, SAMPLER, Layout, Transfer, TransferError,
                        default_output, pattern_channel_order)
 
-KIND_LABEL = {SAMPLER: "采样", AUDIO_CLIP: "音频片段", PLUGIN: "插件", 3: "Layer", 5: "自动化"}
+KIND_LABEL = {SAMPLER: "采样", AUDIO_CLIP: "音频片段", PLUGIN: "插件", LAYER: "Layer", AUTOMATION: "自动化"}
 PRESET, SAMPLE = "preset", "sample"
 
 
@@ -44,6 +44,7 @@ class Clip:
     sample_original: str = ""
     curve: tuple[automation.Point, ...] = ()
     point_count: int = 0
+    layer_children: tuple[str, ...] = ()
 
 
 class Source:
@@ -86,11 +87,28 @@ class Source:
         p = self.project
         return f"FL {p.version} · {len(self.channels)} 个通道 · {len(self.patterns)} 个 Pattern"
 
+    def is_layer(self, key: str) -> bool:
+        return (key.startswith("c") and key[1:].isdecimal()
+                and self.channels.get(int(key[1:]), {}).get("type") == LAYER)
+
+    def needs_target(self, keys: list[str]) -> bool:
+        """Note numbers and Layer links both reference positions in the receiving rack."""
+        return any(k.startswith("p") or self.is_layer(k) for k in keys)
+
     def rows(self) -> list[Row]:
         out: list[Row] = []
         for iid, c in self.channels.items():
             kind = c["type"]
             label = KIND_LABEL.get(kind, str(kind))
+            if kind == LAYER:
+                why = ""
+                try:
+                    pattern_channel_order(self.channels, (), include_channels=[iid])
+                except TransferError as exc:
+                    why = str(exc)
+                detail = f"Layer · {len(c['children'])} 个子通道"
+                out.append(Row(f"c{iid}", "", self._cname(iid), detail, not why, why))
+                continue
             if kind in (SAMPLER, AUDIO_CLIP):
                 detail = f"{label} · {os.path.basename(c['sample'].replace(chr(92), '/')) or '（空）'}"
             elif kind == PLUGIN:
@@ -146,6 +164,9 @@ class Source:
                 out.append(Clip(r.key, "audio", r.name, KIND_LABEL[kind], c.get("color"), True, "",
                                 sample=sample, sample_name=stored, sample_reason=reason,
                                 sample_original=c["sample"] if reason else ""))
+            elif kind == LAYER and r.draggable:
+                names = tuple(self._cname(child) for child in c["children"])
+                out.append(Clip(r.key, "plugin", r.name, r.detail, c.get("color"), True, layer_children=names))
             elif kind == AUTOMATION:
                 raw = next((e.data for e in self.project.events[c["start"]:c["end"]]
                             if e.id == flp.CH_AUTOMATION), b"")
@@ -211,6 +232,8 @@ class Source:
 
     def drag_file(self, key: str, channel_mode: str = PRESET) -> Path:
         """Create (or locate) the file to hand to FL for one row."""
+        if self.is_layer(key):
+            raise TransferError("Layer 的子通道编号取决于目标工程，请直接拖到 FL 窗口或点「发送到 FL」。")
         if key.startswith("i"):
             n = int(key[1:])
             ready = getattr(self, "_prepared", None)
@@ -239,8 +262,8 @@ class Source:
         All chosen patterns travel in one preset file together with every channel they play, so
         an instrument shared by several patterns is loaded once.  That file numbers its notes by
         the channel positions of the receiving project, hence target (live.Target).  A chosen
-        channel that such a pattern already brings is not sent a second time.  Channels on their
-        own go as a plain preset (FL ignores a bare wav passed this way).
+        channel that such a pattern already brings is not sent a second time. When a Layer is
+        selected, all channels share one mapping and one preset, even without a Pattern.
         With midi_only and at least one Pattern, the batch contains notes and empty samplers.
         """
         pats = [n for n in dict.fromkeys(self.parse_key(k)[0] for k in keys if k.startswith("p"))]
@@ -248,13 +271,19 @@ class Source:
         for number in dict.fromkeys(int(k[1:]) for k in keys if k.startswith("i")):
             plan.append((export.write_insert(self.project, self.path, number), 0, 0))
         brought: set[int] = set()
-        if pats:
-            if target is None:
-                raise TransferError("发送 Pattern 需要读取 FL 当前工程的通道数")
+        if self.needs_target(keys):
+            if target is None or target.unsure:
+                raise TransferError("发送 Pattern 或 Layer 需要先保存 FL 当前工程，确认通道数。")
+            midi_only = midi_only and bool(pats)
+            include = ()
+            if not midi_only and any(self.is_layer(k) for k in keys):
+                include = tuple(int(k[1:]) for k in keys if k.startswith("c"))
             path, added = export.write_pattern_preset(self.project, self.path, pats, target.next_channel,
-                                                      target.next_pattern, target.ppq, midi_only=midi_only)
-            plan.append((path, added, len(pats)))
-            if midi_only:
+                                                      target.next_pattern, target.ppq, midi_only=midi_only,
+                                                      include_channels=include)
+            # Callers bind the first file to the FL window used for numbering.
+            plan.insert(0, (path, added, len(pats)))
+            if midi_only or include:
                 return plan
             brought.update(self.channels_for_patterns(pats))
         for key in keys:

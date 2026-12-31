@@ -69,14 +69,18 @@ def clip_file(source: model.Source, key: str, target: live.Target | None, sample
     if key.startswith("c"):
         if number not in source.channels:
             raise TransferError("找不到这个通道。")
-        return source.drag_file(key, model.SAMPLE if sample else model.PRESET)
-    pattern = source.patterns.get(number)
-    if not pattern or not pattern["notes"] or pattern["legacy"]:
-        raise TransferError("这个 Pattern 没有可拖出的音符。")
-    if target is None:
-        return source.drag_file(key) if len(pattern["channels"]) == 1 else _midi(source, number)
+        if not source.is_layer(key):
+            return source.drag_file(key, model.SAMPLE if sample else model.PRESET)
+        if target is None:
+            raise TransferError("拖动 Layer 前，请在 FL 按 ⌘S 保存工程，再点「关联目标」选择该工程。")
+    else:
+        pattern = source.patterns.get(number)
+        if not pattern or not pattern["notes"] or pattern["legacy"]:
+            raise TransferError("这个 Pattern 没有可拖出的音符。")
+        if target is None:
+            return source.drag_file(key) if len(pattern["channels"]) == 1 else _midi(source, number)
     if target.unsure or not target.stamp:
-        raise TransferError("请在 FL 中按 ⌘S 保存目标工程，再拖动带音源的 Pattern。")
+        raise TransferError("请在 FL 中按 ⌘S 保存目标工程，再拖动 Layer 或带音源的 Pattern。")
     path = source.send_plan([key], target)[0][0]
     if live._file_stamp(target.path) != target.stamp:
         raise TransferError("目标工程正在保存，请稍后重试。")

@@ -130,30 +130,31 @@ def send(args) -> int:
         if not keys:
             print("nothing selected: use --channel and/or --pattern")
             return 2
-        if sys.platform == "darwin" and args.pattern and not (args.save_first or args.dry_run):
-            raise live.LiveError("macOS 上发送 Pattern 时请使用 --save-first 读取刚保存的工程。")
-        hwnd, pid = live.pattern_window()[:2] if args.pattern and not args.dry_run else (None, None)
+        needs_target = src.needs_target(keys)
+        if sys.platform == "darwin" and needs_target and not (args.save_first or args.dry_run):
+            raise live.LiveError("macOS 上发送 Pattern 或 Layer 时请使用 --save-first 读取刚保存的工程。")
+        hwnd, pid = live.pattern_window()[:2] if needs_target and not args.dry_run else (None, None)
         target = None
         try:
             target = live.find_target(args.target, known=[args.src], pid=pid, hwnd=hwnd,
                                       save=args.save_first and pid is not None)
         except live.LiveError:
-            if args.pattern:                 # channels alone do not need the target's numbers
+            if needs_target:
                 raise
-        if target and args.pattern:
+        if target and needs_target:
             if target.unsure and not args.dry_run:
                 raise live.LiveError("FL 的通道数需要重新确认。请使用 --save-first 重新发送。")
             print(f"target: {target.path}  channels={target.next_channel}  next pattern=#{target.next_pattern}")
         first = target.next_pattern if target else 0
         exe = live.find_fl(pid) if pid is not None else None
-        for path, channels, patterns in src.send_plan(keys, target):
+        for index, (path, channels, patterns) in enumerate(src.send_plan(keys, target)):
             if args.dry_run:
                 print(f"would send: {path}")
                 continue
-            if pid is not None and not patterns:
+            if pid is not None and index:
                 live.check_send_target(target)
             try:
-                live.send(path, exe=exe, wait=True, pattern_target=target if patterns else None)
+                live.send(path, exe=exe, wait=True, pattern_target=target if needs_target and not index else None)
             except live.DeliveryUnconfirmed:
                 live.mark_unsure(pid)
                 raise
@@ -197,7 +198,7 @@ def main(argv=None) -> int:
     sd.add_argument("--target", metavar="B.flp|B.zip",
                     help="saved file of the project open in FL (found from FL's title bar when omitted)")
     sd.add_argument("--save-first", action="store_true",
-                    help="save in FL before sending a pattern, so the channel count read from the file is current")
+                    help="save in FL before sending a Pattern or Layer to read the current channel count")
     sd.add_argument("--gap", type=float, default=1.0, help="seconds between two files")
     sd.add_argument("--dry-run", action="store_true", help="only create the files, do not contact FL")
     g = sub.add_parser("gui", help="open the drag-and-drop window")

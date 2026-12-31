@@ -583,7 +583,7 @@ class Api:
                 raise TransferError("FL 当前工程已切换，请重新关联目标工程。")
             live.check_send_target(target)
         if self._mac_used.get(path) == target.stamp:
-            raise TransferError("上次拖放后，请先在 FL 按 ⌘S 保存目标工程，再拖入带音源的 Pattern。")
+            raise TransferError("上次拖放后，请先在 FL 按 ⌘S 保存目标工程，再拖入 Layer 或带音源的 Pattern。")
         return target
 
     def drag_asset(self, path: str, key: str, target_path: str = "", alternate: bool = False,
@@ -604,7 +604,7 @@ class Api:
             else:
                 if saved or src is None or src.path != path:
                     raise TransferError("来源工程已切换，请重试。")
-                if key.startswith("p") and target_path and not alternate:
+                if target_path and (src.is_layer(key) or (key.startswith("p") and not alternate)):
                     target = self._drag_target(target_path)
                 file = mac_transfer.clip_file(src, key, target, alternate)
             if (not saved and src is not self._source) or not host.drag(file, press):
@@ -618,6 +618,7 @@ class Api:
                 except OSError:
                     pass
             return {"ok": True, "files": [file.name], "native": True,
+                    **({"layerCount": 1} if target and key.startswith("c") else {}),
                     "notesOnly": file.suffix.lower() in (".fsc", ".mid")}
         except Exception as exc:
             return {"ok": False, "error": f"拖放未完成。{exc}"}
@@ -625,10 +626,6 @@ class Api:
             self._insert_lock.release()
 
     # -------------------------------------------------------------------- sending
-    @staticmethod
-    def _is_pattern(key: str) -> bool:
-        return key.startswith("p")
-
     def logs(self) -> dict:
         return diagnostics.recent()
 
@@ -720,13 +717,13 @@ class Api:
             return {"ok": False, "error": "来源工程已切换，请重新选择素材。"}
         if any(k.startswith("i") for k in keys):
             return {"ok": False, "error": "请把混音台预设直接拖到 FL 的目标轨道。"}
-        wants_pattern = any(self._is_pattern(k) for k in keys)
+        needs_target = src.needs_target(keys)
         try:
             if sys.platform == "win32":
                 live.start_send_log(src.path, "拖放" if pid else "发送", len(keys))
                 live.record_send_log("素材 = " + ", ".join(keys))
             # Plain channel presets have no destination indices, even for an unsaved project.
-            if not wants_pattern and not save_first:
+            if not needs_target and not save_first:
                 files = []
                 for file, _, _ in src.send_plan(keys):
                     if sys.platform == "win32":
@@ -743,22 +740,22 @@ class Api:
                         pass  # the channel has already been handed to FL
                 return {"ok": True, "files": files}
             if sys.platform == "darwin" and not macos.accessibility(prompt=True):
-                raise live.LiveError("自动保存需要辅助功能权限。也可在 FL 按 ⌘S，点「关联目标」后拖入 Pattern。")
+                raise live.LiveError("自动保存需要辅助功能权限。也可在 FL 按 ⌘S，点「关联目标」后拖入 Pattern 或 Layer。")
             if sys.platform == "darwin" and self._mac_link:
                 mac_transfer.check_link(mac_transfer.saved_target(self._mac_link))
                 target = live.find_target(path=self._mac_link, save=True)
             else:
                 target = self._find_target(save=True, pid=pid)
             if target.unsure:
-                return {"ok": False, "error": "请先在 FL 保存工程，再发送 Pattern 以确认通道数。"}
-            # Pattern notes refer to absolute channel indices in the freshly saved destination.
+                return {"ok": False, "error": "请先在 FL 保存工程，确认通道数后再发送 Pattern 或 Layer。"}
+            # The first preset in an indexed plan contains all notes and Layer links.
             plan = src.send_plan(keys, target, midi_only=midi_only)
             lines = []
             for path, channels, patterns in plan:
                 if src is not self._source:
                     raise live.LiveError("来源工程已切换，请重新选择素材。")
                 live.record_send_log(f"准备交给 FL = {path.name}（{channels} 个通道，{patterns} 个 Pattern）")
-                if patterns:
+                if needs_target and not lines:
                     live.send(path, wait=True, pattern_target=target)
                     if sys.platform == "darwin":
                         self._mac_used[target.path] = target.stamp
@@ -766,8 +763,14 @@ class Api:
                     live.send(path, wait=True)
                 target.sent(channels, patterns)
                 lines.append(path.name)
-            return {"ok": True, "files": lines, "channels": target.channels,
-                    "nextChannel": target.next_channel, "nextPattern": target.next_pattern}
+            result = {"ok": True, "files": lines, "channels": target.channels,
+                      "nextChannel": target.next_channel, "nextPattern": target.next_pattern}
+            # The filename must match the first child for FL, but it is misleading in the UI.
+            layers = sum(src.is_layer(k) for k in set(keys))
+            if layers and not (midi_only and any(k.startswith("p") for k in keys)):
+                result.update(layerCount=layers, addedChannels=sum(c for _, c, _ in plan),
+                              patterns=sum(p for _, _, p in plan))
+            return result
         except live.TargetUnknown as exc:
             return {"ok": False, "error": str(exc), "needPath": exc.name or ""}
         except (FLPError, live.LiveError, OSError, RuntimeError, ValueError, KeyError) as exc:
@@ -1088,6 +1091,7 @@ def _clip(clip: model.Clip, stars: list[Favorite], project: str, automation: boo
             "whyNot": clip.why_not, "notes": flat, "length": clip.length, "automation": automation,
             "sample": clip.sample, "sampleName": clip.sample_name, "sampleReason": clip.sample_reason,
             "sampleOriginal": clip.sample_original,
+            **({"layerChildren": list(clip.layer_children)} if clip.layer_children else {}),
             **({"curve": clip.curve, "pointCount": clip.point_count} if clip.curve else {}),
             "starred": starred,
             "noteChannels": len(clip.channels)}

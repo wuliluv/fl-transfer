@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from test_transfer import W, channel, layered_source, project, source  # noqa: E402
 from fltransfer import export  # noqa: E402
-from fltransfer.flp import FL_VERSION_BANNER, NOTE_STRUCT, Project  # noqa: E402
+from fltransfer.flp import Event, FL_VERSION_BANNER, NOTE_STRUCT, Project  # noqa: E402
 from fltransfer.transfer import TransferError  # noqa: E402
 
 
@@ -60,6 +60,17 @@ class ExportTest(unittest.TestCase):
         with self.assertRaisesRegex(TransferError, "999"):
             Transfer(src, dst).add_pattern(1)
         self.assertEqual(dst.dump(), before)
+
+    def test_layer_without_patterns_preserves_plugin_state_and_checks_channel_limit(self):
+        src = project([channel(0, "Stack", kind=3, extra=[Event(94, W(1))]),
+                       channel(1, "Synth", kind=2, extra=[Event(213, b"plugin state")])], {})
+        raw, order = export.pattern_preset(src, [], 12, 1, include_channels=(0,))
+        preset = Project.parse(raw)
+        self.assertEqual(order, [1, 0])
+        self.assertEqual(preset.channels()[1]["children"], [12])
+        self.assertEqual([e.data for e in preset.events if e.id == 213], [b"plugin state"])
+        with self.assertRaisesRegex(TransferError, "通道编号"):
+            export.pattern_preset(src, [], 65534, 1, include_channels=(0,))
 
     def test_pattern_layer_requires_real_supported_children(self):
         for reference in (99, 3):

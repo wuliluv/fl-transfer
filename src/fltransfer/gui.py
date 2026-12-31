@@ -301,7 +301,7 @@ class App:
         self.topmost = tk.BooleanVar(value=bool(live.setting("topmost", False)))
         FlatButton(bar, "置顶", self.apply_topmost, toggle=self.topmost, font=self.f_ui).pack(side="right")
         self.save_first = tk.BooleanVar(value=bool(live.setting("save_first", False)))
-        FlatButton(bar, "发 Pattern 前自动保存 FL 工程", lambda: live.set_setting("save_first", bool(self.save_first.get())),
+        FlatButton(bar, "发 Pattern 或 Layer 前自动保存", lambda: live.set_setting("save_first", bool(self.save_first.get())),
                    toggle=self.save_first, font=self.f_ui).pack(side="right", padx=(0, 8))
         self.raw_audio = tk.BooleanVar(value=False)
         FlatButton(bar, "采样拖出为音频文件", lambda: None, toggle=self.raw_audio,
@@ -1354,7 +1354,7 @@ class App:
         return [k for k in self.boxes if k in self.selected] if key in self.selected else [key]
 
     def drag_init(self, event):
-        """A channel card leaves the window as a file. Anything with a pattern in it is carried instead."""
+        """Carry items needing target channel numbers until the user drops them over FL."""
         if self.sending:
             return ("refuse_drop",)
         x = self.canvas.winfo_pointerx() - self.canvas.winfo_rootx()
@@ -1364,7 +1364,7 @@ class App:
         keys = self.dragged_keys(key)
         if not keys:
             return ("refuse_drop",)
-        if any(k.startswith("p") for k in keys):
+        if self.source.needs_target(keys):
             self.carry_start(keys)
             return ("refuse_drop",)
         try:
@@ -1376,9 +1376,7 @@ class App:
         self.root.update_idletasks()
         return (COPY, DND_FILES, tuple(files))
 
-    # A pattern cannot leave as a file of its own: FL would put the notes on whatever channel the
-    # file lands on, without the instrument.  So a dragged pattern is carried by this window and,
-    # when the button is let go over FL, sent the same way as the 发送到 FL button.
+    # Patterns and Layers are numbered only after the drop identifies the receiving project.
     def carry_start(self, keys: list[str]) -> None:
         if self.carry:
             return
@@ -1403,7 +1401,7 @@ class App:
         if abs(event.x_root - x) + abs(event.y_root - y) < 8:
             return
         keys = self.dragged_keys(key)
-        if any(k.startswith("p") for k in keys):
+        if keys and self.source.needs_target(keys):
             self.carry_start(keys)
             self.ghost_move(event.x_root, event.y_root)
 
@@ -1440,7 +1438,7 @@ class App:
         first = self.clips[keys[0]]
         title = first.name + (f"  等 {len(keys)} 个" if len(keys) > 1 else "")
         pats = [int(k[1:]) for k in keys if k.startswith("p")]
-        sub = f"{len(keys)} 个通道"
+        sub = first.detail if len(keys) == 1 and first.layer_children else f"{len(keys)} 个通道"
         if pats:
             sub = f"{len(pats)} 个 Pattern"
             midi_only = self.midi_only.get()
@@ -1504,7 +1502,7 @@ class App:
         self.open_documents(*self.root.tk.splitlist(event.data))
 
     def may_save(self, target: live.TargetFile) -> bool:
-        """A pattern is only sent after FL has saved the target.  Ask, unless the switch says always."""
+        """Confirm saving the target before sending a numbered preset."""
         if self.save_first.get():
             return True
         answer = messagebox.askyesnocancel(
@@ -1531,7 +1529,7 @@ class App:
         return path
 
     def find_target(self, *, for_pattern: bool, drop_pid: int | None = None) -> live.TargetFile:
-        """Locate the file first for Pattern transfers, which require a fresh save."""
+        """Locate the file first for Pattern and Layer transfers, which require a fresh save."""
         known = [self.source.path] + list(self.combo.cget("values") or ())
         if not for_pattern:
             return live.find_target(known=known)
@@ -1657,8 +1655,9 @@ class App:
         keys = self.chosen()
         if not keys:
             return
-        pattern = any(k.startswith("p") for k in keys)
-        method = "拖入 Pattern" if drop_pid is not None else "发送 Pattern" if pattern else "发送通道"
+        kind = ("Pattern" if any(k.startswith("p") for k in keys)
+                else "Layer" if any(self.source.is_layer(k) for k in keys) else "通道")
+        method = ("拖入 " if drop_pid is not None else "发送 ") + kind
         live.start_send_log(self.source.path, method, len(keys))
         self.sending = True
         try:
@@ -1668,6 +1667,7 @@ class App:
 
     def send_cards(self, keys: list[str], *, drop_pid: int | None = None) -> None:
         with_pattern = any(k.startswith("p") for k in keys)
+        needs_target = self.source.needs_target(keys)
         midi_only = with_pattern and self.midi_only.get()
         if midi_only:
             keys = [k for k in keys if k.startswith("p")]
@@ -1690,17 +1690,17 @@ class App:
                 raise live.LiveError(live.FL_NOT_RUNNING)
             self.pump_ui()
             try:
-                if with_pattern or running == 1:
-                    target = self.find_target(for_pattern=with_pattern, drop_pid=drop_pid)
+                if needs_target or running == 1:
+                    target = self.find_target(for_pattern=needs_target, drop_pid=drop_pid)
             except live.LiveError:
-                if with_pattern:                  # channels alone do not need the target's numbers
+                if needs_target:
                     raise
             if target:
                 live.record_send_log(f"目标工程 = {target.path}\n目标 FL PID = {target.pid}")
             exe = self.fl_executable(target.pid if target else None)
             live.record_send_log(f"FL 程序 = {exe}")
-            if with_pattern:
-                # FL saves first so the channel count matches the project that will receive the notes.
+            if needs_target:
+                # Both notes and Layer child links must address the freshly saved rack.
                 if not self.may_save(target):
                     raise live.LiveError("已取消保存和发送。")
                 target = self.save_target(target)
@@ -1708,15 +1708,17 @@ class App:
                 first_channel, first_pattern = target.next_channel, target.next_pattern
             for path, channels, patterns in self.source.send_plan(keys, target, midi_only=midi_only):
                 current_file = path.name
-                if with_pattern and not patterns:
+                indexed = needs_target and not done
+                if needs_target and not indexed:
                     live.check_send_target(target)
                 live.record_send_log(f"准备交给 FL = {path.name}（{channels} 个通道，{patterns} 个 Pattern）")
                 self.say(f"正在等待 FL 接收{channel_kind}…", "busy")
-                self.blocking(lambda p=path, t=patterns: live.send(
+                self.blocking(lambda p=path, t=indexed: live.send(
                     p, exe=exe, wait=True,
                     pattern_target=target if t else None,
                     on_exit=lambda code: live.record_send_log(f"FL 传送进程退出码 = {code}")))
-                done.append(f"{patterns} 个 Pattern + {channels} 个{channel_kind}" if patterns else path.stem)
+                done.append(f"{patterns} 个 Pattern + {channels} 个{channel_kind}" if patterns else
+                            f"Layer 和子通道（共 {channels} 个通道）" if indexed else path.stem)
                 delivery = "已提交给 FL" if MACOS else "已完成发送"
                 live.record_send_log(f"{delivery} = {path.name}（{done[-1]}）")
                 if target and not MACOS:

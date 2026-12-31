@@ -98,13 +98,14 @@ def channel_preset(p: Project, iid: int, sample_path=None) -> bytes:
 
 def pattern_preset(p: Project, patterns: list[int], first_channel: int, first_pattern: int,
                    ppq: int | None = None, samples: dict | None = None, *,
-                   midi_only: bool = False) -> tuple[bytes, list[int]]:
-    """Patterns together with every channel they play, as one .fst file.
+                   midi_only: bool = False, include_channels: tuple[int, ...] = ()) -> tuple[bytes, list[int]]:
+    """Patterns and/or selected channels with their dependencies, as one .fst file.
 
     first_channel is the number of channels the receiving project has now (the first new channel
     gets that position), first_pattern the first free pattern number there, ppq its resolution.
     samples maps a channel to the place its sample was found when the stored path is dead.
-    Layers bring their linked child channels. midi_only creates one empty sampler per note channel.
+    A Layer can be sent without any patterns. Its child links, like note channel numbers,
+    are absolute in the receiver. midi_only creates one empty sampler per note channel.
     Returns the file and the source channels it carries, in the order FL will add them.
     """
     lay = Layout.of(p, for_source=True)
@@ -114,10 +115,11 @@ def pattern_preset(p: Project, patterns: list[int], first_channel: int, first_pa
             raise TransferError(f"pattern #{num} has no notes")
     channel_info = {c["iid"]: c for c in p.channels()}
     used = pattern_channel_order(channel_info, (c for num in patterns for c in info[num]["channels"]),
-                                 midi_only=midi_only)
+                                 midi_only=midi_only, include_channels=include_channels)
     if not used:
         raise TransferError("没有选中带音符的 Pattern。")
-    check_pattern_range(first_pattern, len(patterns))
+    if patterns:
+        check_pattern_range(first_pattern, len(patterns))
     if not 0 <= first_channel <= 0xffff - len(used):
         raise TransferError("目标工程没有足够的通道编号可用。")
     blocks = {c[0]: (c[1], c[2]) for c in lay.channels}
@@ -125,7 +127,7 @@ def pattern_preset(p: Project, patterns: list[int], first_channel: int, first_pa
     events = _preamble(p)
     for iid in used:
         if iid not in blocks:
-            raise TransferError(f"无法定位 Pattern 使用的通道 #{iid}。")
+            raise TransferError(f"无法定位来源通道 #{iid}。")
         if midi_only:
             events += empty_sampler_channel(iid, channel_info[iid], unicode=p.unicode)
             continue
@@ -158,16 +160,18 @@ def pattern_preset(p: Project, patterns: list[int], first_channel: int, first_pa
 
 def write_pattern_preset(p: Project, project_path, patterns: list[int], first_channel: int,
                          first_pattern: int, ppq: int | None = None, *,
-                         midi_only: bool = False) -> tuple[Path, int]:
+                         midi_only: bool = False, include_channels: tuple[int, ...] = ()) -> tuple[Path, int]:
     """Write pattern_preset() to the scratch folder. Returns the file and how many channels it adds."""
     chans = {c["iid"]: c for c in p.channels()}
     samples = {}
     if not midi_only:
         info = p.patterns()
-        used = pattern_channel_order(chans, (c for num in patterns for c in info[num]["channels"]))
+        used = pattern_channel_order(chans, (c for num in patterns for c in info[num]["channels"]),
+                                     include_channels=include_channels)
         for iid in used:
             samples[iid] = _preset_sample(p, project_path, iid, chans[iid]["sample"])
-    raw, used = pattern_preset(p, patterns, first_channel, first_pattern, ppq, samples, midi_only=midi_only)
+    raw, used = pattern_preset(p, patterns, first_channel, first_pattern, ppq, samples,
+                               midi_only=midi_only, include_channels=include_channels)
     # FL names the first new channel after the file, so the file carries that channel's name
     name = safe_name(chans[used[0]]["name"], f"Channel {used[0]}")
     return _write_drag_file(project_path, f"{name}.fst", raw), len(used)

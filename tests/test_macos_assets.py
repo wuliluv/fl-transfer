@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fltransfer import export, flp, live, macos, model, routing, storage, webui
 from test_routing_library import make_project
-from test_transfer import channel, note, project
+from test_transfer import channel, layered_source, note, project
 
 
 class MacAssetsTest(unittest.TestCase):
@@ -63,6 +63,22 @@ class MacAssetsTest(unittest.TestCase):
             self.assertIn(b"Keys", midi)
             self.assertIn(b"Bass", midi)
             self.assertFalse(self.api.drag_begin("p1")["ok"])
+
+    def test_layer_native_drag_requires_fresh_link_and_carries_its_children(self):
+        self.source.write_bytes(layered_source().dump())
+        opened = self.api.open(str(self.source))
+        layer = next(c for c in opened["clips"] if c["key"] == "c0")
+        self.assertTrue(layer["enabled"])
+        self.assertEqual(layer["layerChildren"], ["Child B", "Child A"])
+        self.assertIn("关联目标", self.api.drag_asset(str(self.source), "c0")["error"])
+        self.host.drag.assert_not_called()
+        self.dialog.return_value = self.dest
+        self.assertTrue(self.api.link_target()["ok"])
+        preset = flp.Project.load(self.dragged("c0", self.dest))
+        self.assertEqual(preset.channels()[-1]["children"], [2, 1])
+        self.assertFalse(preset.patterns())
+        self.assertIn("⌘S", self.api.drag_asset(str(self.source), "c0", str(self.dest))["error"])
+        self.host.drag.assert_called_once()
 
     def test_manual_link_is_session_only_and_mapping_requires_a_new_save(self):
         self.dialog.return_value = self.dest

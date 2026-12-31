@@ -99,14 +99,17 @@ def empty_sampler_channel(iid: int, original: dict, *, unicode: bool = True) -> 
 
 
 def pattern_channel_order(channels: dict[int, dict], note_channels: Iterable[int], *,
-                          midi_only: bool = False) -> list[int]:
+                          midi_only: bool = False, include_channels: Iterable[int] = ()) -> list[int]:
     """Collect each needed channel once, placing children ahead of their Layers."""
-    requested = sorted(set(note_channels))
+    explicit = set() if midi_only else set(include_channels)
+    requested = sorted(set(note_channels) | explicit)
     used = set(requested)
     layers = []
     for iid in requested:
         channel = channels.get(iid)
         if channel is None:
+            if iid in explicit:
+                raise TransferError(f"来源工程里找不到通道 #{iid}。")
             raise TransferError(f"Pattern 的音符引用了不存在的通道 #{iid}。")
         if midi_only:
             continue
@@ -114,6 +117,8 @@ def pattern_channel_order(channels: dict[int, dict], note_channels: Iterable[int
         if kind == LAYER:
             layers.append(iid)
             label = channel["name"] or f"#{iid}"
+            if iid in explicit and not channel["children"]:
+                raise TransferError(f"Layer「{label}」没有关联子通道，请先在来源工程中设置子通道。")
             for child in channel["children"]:
                 item = channels.get(child)
                 if item is None:
@@ -123,6 +128,8 @@ def pattern_channel_order(channels: dict[int, dict], note_channels: Iterable[int
                     raise TransferError(f"Layer「{label}」的子通道「{name}」无法带音源导入。")
                 used.add(child)
         elif kind not in COPYABLE:
+            if iid in explicit:
+                raise TransferError(f"通道 #{iid} 类型为 {flp.CH_TYPES.get(kind, kind)}，暂不支持导入。")
             raise TransferError(f"Pattern 用到的通道 #{iid} 类型为 {flp.CH_TYPES.get(kind, kind)}，"
                                 "保留音源模式暂不支持。可以开启「Pattern 仅导入 MIDI」传送音符。")
     # FL processes child links as it reads a Layer, using positions in the receiving project.
@@ -344,12 +351,23 @@ class Transfer:
         info = self.src_channels.get(src_iid)
         if info is None:
             raise TransferError(f"source has no channel #{src_iid}")
+        if not self.midi_only and info["type"] == LAYER:
+            ordered = pattern_channel_order(self.src_channels, (), include_channels=[src_iid])
+            self._append_missing(ordered)
+            return self._chan_map[src_iid]
         if not self.midi_only and info["type"] not in COPYABLE:
             kind = flp.CH_TYPES.get(info["type"], str(info["type"]))
             able = "、".join(COPYABLE.values())
             raise TransferError(f"channel #{src_iid} {info['name']!r} is a {kind} channel; "
                                 f"only {able} channels can be copied")
         return self._append_channel(src_iid)
+
+    def _append_missing(self, ordered: list[int]) -> None:
+        if self.dst.n_channels + sum(iid not in self._chan_map for iid in ordered) > 0xffff:
+            raise TransferError("目标工程没有足够的通道编号可用。")
+        for iid in ordered:
+            if iid not in self._chan_map:
+                self._append_channel(iid)
 
     def _append_channel(self, src_iid: int) -> int:
         info = self.src_channels.get(src_iid)
@@ -453,11 +471,7 @@ class Transfer:
         check_pattern_range(new_num, 1)
         missing = info["channels"].difference(self._chan_map)
         ordered = pattern_channel_order(self.src_channels, missing, midi_only=self.midi_only)
-        if self.dst.n_channels + sum(iid not in self._chan_map for iid in ordered) > 0xffff:
-            raise TransferError("目标工程没有足够的通道编号可用。")
-        for iid in ordered:
-            if iid not in self._chan_map:
-                self._append_channel(iid)
+        self._append_missing(ordered)
         lay = self._dst_layout()
         head: list[Event] = []
         if src_num in self.src_lay.notes:

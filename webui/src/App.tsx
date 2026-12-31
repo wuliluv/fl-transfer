@@ -317,6 +317,11 @@ export default function App() {
     } else if (result.route) {
       say("已从轨道 " + result.first + " 起接好 " + result.count + " 轨 · " + result.links +
         " 条跨轨连线" + (result.sidechains ? " · " + result.sidechains + " 条侧链" : ""), "ok");
+    } else if (result.layerCount) {
+      const patterns = result.patterns ? result.patterns + " 个 Pattern、" : "";
+      const total = result.addedChannels ? " · 共 " + result.addedChannels + " 个通道" : "";
+      say((result.native ? "已拖出 " : "已发送 ") + patterns + result.layerCount + " 个 Layer 及其子通道" + total, "ok");
+      if (mac && api) void api.target().then(setTarget).catch(() => {});
     } else if (result.native) {
       say("已拖出 " + result.files?.join("、") + (result.notesOnly ? " · 仅音符，带音源请先关联目标工程" : ""), "ok");
       if (api) void api.target().then(setTarget).catch(() => {});
@@ -329,7 +334,8 @@ export default function App() {
     }
   }, [api, mixer, showRoutes, page, movePreview, say, warn]);
   const send = (merge: boolean) => api && selected.length && run(merge ? "正在合并到新工程…" :
-    selected.some(k => k.startsWith("p")) ? "正在保存 FL 当前工程并发送 Pattern…" : "正在发送到 FL…",
+    selected.some(k => k.startsWith("p")) ? "正在保存 FL 当前工程并发送 Pattern…" :
+    opened?.clips.some(c => c.layerChildren && selectedKeys.has(c.key)) ? "正在保存 FL 当前工程并发送 Layer 和子通道…" : "正在发送到 FL…",
     async () => report(await (merge ? api.merge(selected) : api.send(selected))));
   const reveal = useCallback((number: number) => api && run("正在定位预设…", async () => {
     const r = await api.reveal_insert(number);
@@ -353,7 +359,7 @@ export default function App() {
   }, [opened, projects, stars]);
   const items = useMemo(() => (opened?.clips ?? []).filter(c =>
     (page === "all" || (page === "notes" && hasNotes(c)) || (page === "plain" && plain(c)) ||
-      (page === "automation" && c.automation)) && matches(q, c.name, c.detail, c.sampleName)), [opened, page, q]);
+      (page === "automation" && c.automation)) && matches(q, c.name, c.detail, c.sampleName, c.layerChildren?.join(" "))), [opened, page, q]);
   const { playing, toggle, stop } = useAudition(items, page === "all", warn);
   const selectedKeys = useMemo(() => new Set(selected), [selected]);
   const select = useCallback((key: string, multiple: boolean) => {
@@ -409,7 +415,7 @@ export default function App() {
   const hint = library ? "可直接拖入 .flp 或 .zip 工程" : mixer ?
     (showRoutes ? "按连线自动分组，保留发送量和侧链，沿用目标工程的 Master" : "拖动单轨预设到 FL，点「路由」复用整组连线") : selected.length ?
       "已选择 " + selected.length + " 项 · 按 Esc 清空" : mac ?
-        target?.needsSave ? "请在 FL 按 ⌘S 保存目标工程，再拖入带音源的 Pattern" :
+        target?.needsSave ? "请在 FL 按 ⌘S 保存目标工程，再拖入 Layer 或带音源的 Pattern" :
         target?.patternPath ? "拖动 Pattern 会带上音源 · 按住 ⌥ 只拖音符或原始采样" :
         "拖动 Pattern 可导入音符 · 要带上音源，请先在 FL 保存并点「关联目标」" :
         page === "automation" ? "拖到 FL 的通道机架即可导入自动化曲线，也可以选中后发送" :
@@ -461,7 +467,7 @@ export default function App() {
         }}><span/></button>
       {mac && ready && opened && !library && !mixer && <div className="target-link">
         <button className="link" disabled={blocked} onClick={() => linkTarget()}
-          title={target?.patternPath || "在 FL 按 ⌘S，再选择刚保存的目标工程，拖动 Pattern 时带上音源"}>
+          title={target?.patternPath || "在 FL 按 ⌘S，再选择刚保存的目标工程，即可拖入 Layer 或带音源的 Pattern"}>
           <Icon name="link" size={14}/><span className="ellipsis">{target?.patternPath ?
             (target.needsSave ? "请先 ⌘S · " : "目标 · ") + target.patternPath.split("/").pop() : "关联目标"}</span>
         </button>
@@ -517,7 +523,7 @@ export default function App() {
                 <button className="secondary" disabled={blocked || !selected.length} onClick={() => send(true)}
                   title="选择另一个 .flp，合并后另存为新工程"><Icon name="merge" size={16}/>合并到工程</button>
                 <button className="primary send" disabled={blocked || !selected.length} onClick={() => send(false)}
-                  title="发送 Pattern 前会先保存目标工程"><Icon name="send" size={15}/>发送到 FL</button>
+                  title="发送 Pattern 或 Layer 前会先保存目标工程"><Icon name="send" size={15}/>发送到 FL</button>
               </> : null}
           </div>
           <div className="tools">

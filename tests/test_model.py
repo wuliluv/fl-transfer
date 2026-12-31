@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from test_transfer import channel, layered_source, note, project, source, target  # noqa: E402
-from fltransfer import live  # noqa: E402
+from fltransfer import live, presets  # noqa: E402
 from fltransfer.flp import Event, NOTE_STRUCT, Project  # noqa: E402
 from fltransfer.model import PRESET, SAMPLE, Source  # noqa: E402
 from fltransfer.transfer import TransferError  # noqa: E402
@@ -67,6 +67,73 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(result.patterns()[2]["channels"], {2, 3})
         self.assertEqual(result.patterns()[3]["channels"], {4})
         self.assertEqual(report.missing_samples, [])
+
+    def test_standalone_layers_share_children_and_need_no_free_pattern(self):
+        self.src_path.write_bytes(layered_source().dump())
+        src = Source(self.src_path)
+        lead = next(c for c in src.clips() if c.key == "c0")
+        self.assertTrue(lead.enabled)
+        self.assertEqual(lead.layer_children, ("Child B", "Child A"))
+        receiver = live.Target("B.flp", str(self.dst_path), 42, 1, 192, 5, 999, added_channels=2)
+        with patch("fltransfer.export.drag_dir", return_value=self.src_path.parent / "out"):
+            [(path, added, patterns)] = src.send_plan(["c0", "c3", "c4", "c0"], receiver, midi_only=True)
+        result = Project.load(path)
+        self.assertEqual((result.format, added, patterns), (32, 4, 0))
+        self.assertEqual([c["name"] for c in result.channels()], ["Child A", "Child B", "Layer Lead", "Layer Accent"])
+        self.assertEqual([c["children"] for c in result.channels()[2:]], [[8, 7], [8]])
+        self.assertEqual([e.value for e in result.events if e.id == 144], [3, 3])
+        self.assertFalse(any(e.id in (65, 224) for e in result.events))
+
+    def test_selected_layer_and_pattern_share_one_mapping_for_send_and_merge(self):
+        self.src_path.write_bytes(layered_source().dump())
+        src = Source(self.src_path)
+        keys = ["p2", "c0", "c4", "c3"]
+        receiver = live.Target("B.flp", str(self.dst_path), 42, 1, 192, 2, 1)
+        with patch("fltransfer.export.drag_dir", return_value=self.src_path.parent / "out"):
+            [(path, added, patterns)] = src.send_plan(keys, receiver)
+        self.assertEqual((added, patterns), (4, 1))
+        merged, _ = src.merge_into(str(self.dst_path), keys)
+        for result in (Project.load(path), Project.load(merged)):
+            self.assertEqual([c["children"] for c in result.channels()[-2:]], [[3, 2], [3]])
+            self.assertEqual(result.patterns()[2]["channels"], {5})
+
+    def test_favorite_layer_rebases_children_again_when_sent(self):
+        self.src_path.write_bytes(layered_source().dump())
+        raw, key = presets.clip_snapshot(Source(self.src_path), "c0")
+        self.assertEqual(key, "c2")
+        self.assertEqual(Project.parse(raw).channels()[-1]["children"], [1, 0])
+        saved = self.src_path.parent / "favorite.flp"
+        saved.write_bytes(raw)
+        self.src_path.unlink()
+        receiver = live.Target("B.flp", str(self.dst_path), 42, 1, 192, 12, 1)
+        with patch("fltransfer.export.drag_dir", return_value=self.src_path.parent / "out"):
+            [(path, added, patterns)] = Source(saved).send_plan([key], receiver)
+        self.assertEqual((added, patterns), (3, 0))
+        self.assertEqual(Project.load(path).channels()[-1]["children"], [13, 12])
+
+    def test_layer_refuses_unbound_or_invalid_links(self):
+        empty = next(c for c in self.s.clips() if c.key == "c3")
+        self.assertFalse(empty.enabled)
+        self.assertIn("没有关联子通道", empty.why_not)
+        p = layered_source()
+        self.src_path.write_bytes(p.dump())
+        src = Source(self.src_path)
+        receiver = live.Target("B.flp", str(self.dst_path), 42, 1, 192, 2, 1, unsure=True)
+        with self.assertRaisesRegex(TransferError, "目标工程"):
+            src.drag_file("c0")
+        for dest in (None, receiver):
+            with self.assertRaisesRegex(TransferError, "通道数"):
+                src.send_plan(["c0"], dest)
+        receiver.unsure = False
+        for child in (99, 3, 0):
+            next(e for e in p.events if e.id == 94).data = child.to_bytes(2, "little")
+            self.src_path.write_bytes(p.dump())
+            broken = Source(self.src_path)
+            clip = next(c for c in broken.clips() if c.key == "c0")
+            self.assertFalse(clip.enabled)
+            self.assertIn("子通道", clip.why_not)
+            with self.assertRaisesRegex(TransferError, "子通道"):
+                broken.send_plan(["c0"], receiver)
 
     def test_mixed_patterns_send_with_layer_children_and_independent_notes(self):
         p = layered_source()

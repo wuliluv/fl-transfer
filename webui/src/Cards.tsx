@@ -244,7 +244,7 @@ const Figure = memo(function Figure({ clip, api, color, playable, playing }: {
   }, [preview, ready]);
   return <div className={"figure" + (playable ? " playable" : "") + (playing ? " playing" : "")} ref={ref}
       title={playable ? (playing ? "停止试听" : "单击试听 · 按住拖动") : undefined}>
-    {!preview ? (audio ? <MissingSample clip={clip}/> : <span className="placeholder ellipsis">{clip.automation ? "暂无曲线预览" : clip.detail}</span>) :
+    {!preview ? (audio ? <MissingSample clip={clip}/> : <span className="placeholder ellipsis">{clip.automation ? "暂无曲线预览" : clip.layerChildren?.join(" · ") || clip.detail}</span>) :
       ready && (clip.notes.length ?
         <NoteStrip clip={clip} ink={color}/> : clip.curve?.length ?
         <AutomationStrip clip={clip} ink={color}/> :
@@ -273,12 +273,14 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
   const format = macTarget ? "带音源 .fst" : (clip.noteChannels || 0) > 1 ? "音符 .mid" : "音符 .fsc";
   const icon = isPattern ? "notes" : isAudio ? "wave" : clip.automation ? "automation" : "plugin";
   const detail = clip.sampleName || clip.detail;
-  const label = isPattern ? (useMac ? format : "Pattern") : isAudio ? clip.detail : clip.automation ? "自动化" : "通道";
+  const label = isPattern ? (useMac ? format : "Pattern") : isAudio ? clip.detail : clip.automation ? "自动化" : clip.layerChildren ? "Layer" : "通道";
+  const layerHint = clip.layerChildren && [clip.name + " · " + clip.detail, clip.layerChildren.join("、"),
+    useMac ? "在 FL 按 ⌘S 并关联目标后，拖到通道机架的空白处" : "拖到 FL 窗口。会先保存目标工程，再一起导入子通道。"].join("\n");
   return <Glass as="article" radius={23} scale={36} bevelDepth={13} aberration={3} frost={3} tint={0.055}
       className={"clip" + (selected ? " selected" : "") + (!clip.enabled ? " muted" : "")}
       data-key={clip.key} style={style(color)}>
     <button className="clip-select" aria-pressed={selected} disabled={disabled || !clip.enabled}
-      title={clip.sampleReason || (clip.enabled ? clip.name + " · " + detail : clip.whyNot)}
+      title={clip.sampleReason || layerHint || (clip.enabled ? clip.name + " · " + detail : clip.whyNot)}
       {...(useFile ? native.bind : { onPointerDown: drag.down })}
       onPointerDownCapture={e => {
         // Pointer capture retargets the click to this button, even on the canvas.
@@ -299,7 +301,8 @@ export const ClipCard = memo(function ClipCard({ clip, api, disabled, selected, 
       <Figure clip={clip} api={api} color={color} playable={!!audition} playing={playing}/>
       <div className="clip-foot">
         <span>{label}</span>
-        <span className="ellipsis">{isPattern || isAudio ? detail : clip.automation && clip.pointCount ? clip.pointCount + " 个控制点" : clip.key.slice(1).padStart(2, "0")}</span>
+        <span className="ellipsis">{clip.layerChildren ? clip.layerChildren.length + " 个子通道" :
+          isPattern || isAudio ? detail : clip.automation && clip.pointCount ? clip.pointCount + " 个控制点" : clip.key.slice(1).padStart(2, "0")}</span>
       </div>
     </button>
     <button className={"icon-btn star" + (clip.starred ? " starred" : "")} disabled={disabled}

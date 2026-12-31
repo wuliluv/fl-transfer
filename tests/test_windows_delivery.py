@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from fltransfer import diagnostics, export, flp, live, model, native_drag, storage, webui
-from test_transfer import channel, note, project, target
+from test_transfer import channel, layered_source, note, project, target
 
 
 class LocalDiagnostics(unittest.TestCase):
@@ -125,6 +125,35 @@ class WindowsDelivery(unittest.TestCase):
         self.assertEqual(self.api._find_target().path, str(self.dest))
         self.windows.return_value = [(13, 66, "Test Mix.flp - FL Studio")]
         self.assertEqual(self.api.target()["needPath"], self.dest.name)
+
+    def test_drag_layer_binds_to_the_drop_window_and_advances_only_channels(self):
+        self.path.write_bytes(layered_source().dump())
+        self.api._source = model.Source(self.path)
+        with patch.object(webui, "_follow_pointer", return_value=((4, 9), 55)):
+            result = self.api.drag_begin("c0", str(self.path), "layer")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["nextChannel"], result["nextPattern"]), (5, 2))
+        self.assertEqual((result["layerCount"], result["addedChannels"], result["patterns"]), (1, 3, 0))
+        self.save.assert_called_once()
+        self.assertEqual(self.save.call_args.args, (12, str(self.dest)))
+        self.send.assert_called_once()
+        self.assertEqual(self.send.call_args.kwargs["pattern_target"].pid, 55)
+        preset = flp.Project.load(self.send.call_args.args[0])
+        self.assertEqual([c["name"] for c in preset.channels()], ["Child A", "Child B", "Layer Lead"])
+        self.assertEqual(preset.channels()[-1]["children"], [3, 2])
+        self.assertFalse(preset.patterns())
+        self.ole.assert_not_called()
+
+    def test_layer_cannot_fall_back_to_plain_preset_when_target_is_unknown(self):
+        self.path.write_bytes(layered_source().dump())
+        self.api._source = model.Source(self.path)
+        self.windows.return_value = [(12, 55, "Unknown project.flp - FL Studio")]
+        with patch.object(webui, "_follow_pointer", return_value=((4, 9), 55)):
+            result = self.api.drag_begin("c0", str(self.path), "layer")
+        self.assertEqual(result["needPath"], "Unknown project.flp")
+        self.save.assert_not_called()
+        self.send.assert_not_called()
+        self.ole.assert_not_called()
 
     def test_drag_pattern_saves_then_sends_new_indices_with_window_binding(self):
         with patch.object(webui, "_follow_pointer", return_value=((4, 9), 55)):

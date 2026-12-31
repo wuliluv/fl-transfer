@@ -19,6 +19,7 @@ export interface ClipView {
   whyNot: string;
   notes: number[];
   noteChannels?: number;
+  layerChildren?: string[];
   length: number;
   automation: boolean;
   curve?: [number, number, boolean][];
@@ -101,6 +102,8 @@ export interface SendResult {
   /** Set when FL holds a project we cannot find on disk: its file name, for the picker. */
   needPath?: string;
   files?: string[];
+  layerCount?: number;
+  addedChannels?: number;
   native?: boolean;
   route?: boolean;
   first?: number;
