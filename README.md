@@ -2,7 +2,7 @@
 
 从一个 FL Studio 工程里挑出 **混音台效果链、路由组合、Pattern、自动化、采样或乐器通道**，拖到另一个工程里继续用。来源工程可以是 `.flp` 或 FL Studio 导出的 `.zip`，无需在 FL 里同时打开两个工程。
 
-**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.6/FL-Transfer-Setup-1.5.6-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.6/FL-Transfer-1.5.6-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.6)
+**Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-Setup-1.5.7-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-1.5.7-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.7)
 
 **macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
 
@@ -12,20 +12,20 @@
 
 ## 安装与启动
 
-**Windows 1.5.6** 会自动连接路由助手，自动化卡片也能预览曲线和控制点数量。
+**Windows 1.5.7** 支持把 Layer 直接拖入 FL Studio，连同子通道和原有关联一起复用。单独拖入时不会新建 Pattern。
 
 ### Windows
 
 | 版本 | 怎么打开 |
 | --- | --- |
-| 安装版 | 运行 `FL-Transfer-Setup-1.5.6-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
+| 安装版 | 运行 `FL-Transfer-Setup-1.5.7-x64.exe`，按向导安装。之后从开始菜单打开 **FL Transfer**，也可在安装时勾选桌面快捷方式 |
 | 便携版 | 完整解压 ZIP，双击 **`FL Transfer.exe`**。请保留旁边的 `_internal` 文件夹 |
 
 点击标题栏的图钉可切换**窗口置顶**。置顶、玻璃配色和侧栏折叠状态保存在软件目录的 `Data/settings.json`，下次启动自动恢复。
 
 启动时会自动检查 GitHub 正式版，点击标题栏版本号也能手动检查。点「更新」后，程序会下载安装包、校验 SHA-256、覆盖安装并自动重启。下载过程中可以取消。请先完成正在进行的传输。
 
-**使用 1.5.5 的用户可直接在应用内更新。** 从更早的版本升级时，请[下载 1.5.6 安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.6/FL-Transfer-Setup-1.5.6-x64.exe)覆盖原目录，便携版用户可将新版 ZIP 完整解压到原目录。保留 `Data` 文件夹即可沿用设置、工程库和收藏。
+**从 1.5.5 或 1.5.6 升级时，可直接在应用内点「更新」。** 更早版本请[下载 1.5.7 安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-Setup-1.5.7-x64.exe)覆盖原目录，便携版用户可将新版 ZIP 完整解压到原目录。保留 `Data` 文件夹即可沿用设置、工程库和收藏。
 
 两个版本都自带 Python 和构建好的界面，启动后直接进入液态玻璃窗口。安装版只为当前用户安装，可从 Windows 的「已安装的应用」卸载。程序和安装包尚未做代码签名。
 
@@ -115,12 +115,16 @@
 | 试听采样或音频片段 | 在「全部素材」里单击波形播放，再点一次停止。点名称或底部信息仍可选中卡片，按住波形仍可拖动。支持直接试听 ZIP 里的音频，悬停在「未找到采样」上可查看原因和原路径 |
 | 找到一段旋律 | 进入「带音符」，按 `Ctrl + F` 搜索，用卡片上的音符缩略图核对 |
 | 拖入单个 Pattern（Windows） | 先在 FL 中保存目标工程。将样式卡片拖到 FL 窗口松手，音符会随对应的音源一起导入 |
-| 单独拖入 Layer（源码版） | 在「全部素材」或「不带音符」里搜 Layer 名或子通道名。将 Layer 卡片拖进 FL，子通道和关联会一起导入，不会新建 Pattern。多选后点「发送到 FL」，共用的子通道只加载一次 |
+| 单独拖入 Layer（Windows 1.5.7 起） | 在「全部素材」或「不带音符」里搜 Layer 名或子通道名。将 Layer 卡片拖进 FL，子通道和关联会一起导入，不会新建 Pattern。多选后点「发送到 FL」，共用的子通道只加载一次 |
 | 复用自动化曲线（Windows） | 从卡片上的曲线缩略图和控制点数量找到对应片段，把「自动化」卡片拖到 FL 通道机架的空白处，或选中后点「发送到 FL」。导入后请重新关联要控制的参数 |
 | 复用多个 Pattern | 按住 `Ctrl` 或 `Shift` 逐个点选，再点「发送到 FL」。同一批 Pattern 只加载一次共用的音源 |
 | 复制单个采样或乐器 | 将通道卡片拖进 FL 窗口。目标电脑需要能找到相应采样或插件 |
 | 合并并保留原文件 | 选择素材，点「合并到工程」，选一份目标 `.flp`。合并结果另存为新文件 |
 | 回到常用素材 | 点卡片上的星标，再从「我的收藏」按类别查找并直接复用 |
+
+![按 Layer 搜索并选中 Piano Layer 和 Lead Layer，两者共用 Air Pad](docs/web-layer.png)
+
+示例中的 Piano Layer 和 Lead Layer 都使用 Air Pad。一起发送时，FL 只会新增一个 Air Pad 通道，两个 Layer 都会关联到它。空 Layer、缺失子通道或嵌套其他 Layer 时暂不支持单独拖入。
 
 ![自动化卡片上的曲线缩略图和控制点数量](docs/web-automation.png)
 
