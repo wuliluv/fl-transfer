@@ -4,15 +4,15 @@
 
 **Windows 10 / 11 · 64 位**　[下载安装包](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-Setup-1.5.7-x64.exe) · [下载便携版](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-1.5.7-win64.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.7)
 
-**macOS 14 及以上 · 预览版 2**　[Apple 芯片（M 系列）](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-arm64-preview2.zip) · [Intel](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-1.5.0-macos-x86_64-preview2.zip) · [版本说明和校验值](https://github.com/wuliluv/fl-transfer/releases/tag/v1.5.0-macos.2)
+**macOS 14 及以上 · 1.5.7**　[Apple 芯片（M 系列）DMG](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-1.5.7-macos-arm64.dmg) · [Intel DMG](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-1.5.7-macos-x86_64.dmg) · [SHA-256 校验值](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/SHA256SUMS-macOS.txt)
 
-[安装与启动](#安装与启动) · [Mac 版](#macos-预览版) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [反馈问题](#反馈问题) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
+[安装与启动](#安装与启动) · [Mac 版](#macos) · [混音台预设](#混音台预设) · [路由组合](#路由组合) · [素材与收藏](#素材与收藏) · [反馈问题](#反馈问题) · [传统窗口](docs/CLASSIC.md) · [命令行](#命令行)
 
 ![混音台预设卡片，显示轨道名称、效果器链、槽位和通道数](docs/web-mixer.png)
 
 ## 安装与启动
 
-**Windows 1.5.7** 支持把 Layer 直接拖入 FL Studio，连同子通道和原有关联一起复用。单独拖入时不会新建 Pattern。
+**Windows 和 macOS 1.5.7** 支持把 Layer 直接拖入 FL Studio，连同子通道和原有关联一起复用。单独拖入时不会新建 Pattern。
 
 ### Windows
 
@@ -31,22 +31,26 @@
 
 界面使用 Microsoft Edge WebView2。安装程序只在缺少运行时时联网安装。便携版用户可以[从微软获取 WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
-### macOS 预览版
+### macOS
 
-在「关于本机」查看芯片。M 系列下载 `arm64`，Intel 下载 `x86_64`。用「归档实用工具」解压 ZIP，把 **FL Transfer.app** 拖到「应用程序」。程序使用系统的 WKWebView，已包含 Python 和前端资源。
+在「关于本机」查看芯片。M 系列选择 `arm64`，Intel 选择 `x86_64`。打开对应的 DMG，把 **FL Transfer.app** 拖到「应用程序」，推出磁盘映像后从「应用程序」启动。也可下载 [Apple 芯片 ZIP](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-1.5.7-macos-arm64.zip) 或 [Intel ZIP](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.7/FL-Transfer-1.5.7-macos-x86_64.zip)，用「归档实用工具」解压后拖入同一位置。
 
-![在 Intel Mac 上运行的 FL Transfer 1.5.0，显示混音台预设和路由组合](docs/mac-mixer.png)
+升级前退出旧版，再替换应用。设置、工程库和收藏保存在 `~/Library/Application Support/FLTransfer/`。1.5.7 会自动检查适合本机芯片的正式版，点更新提示可前往 GitHub 下载新版。
 
-- 按 `⌘O` 打开工程，`⌘F` 搜索，`⌘A` 全选素材。下文的 `Ctrl` 快捷键在 Mac 上对应 `⌘`。
+> [!IMPORTANT]
+> Mac 版使用本地临时签名，未使用 Apple Developer ID 签名，也未经过 Apple 公证。首次打开时，macOS 可能会拦截应用。
+
+![Intel Mac 上运行的 FL Transfer 1.5.7，显示混音台预设和路由组合](docs/mac-mixer.png)
+
+- 按 `⌘O` 打开工程，`⌘F` 搜索，`⌘A` 全选素材，`⌘L` 查看日志。下文的 `Ctrl` 快捷键在 Mac 上对应 `⌘`。
 - **Pattern 连同音源一起拖**时，先在 FL 中按 `⌘S`，点 FL Transfer 上方「关联目标」，选择刚保存的目标工程。卡片显示「带音源 .fst」后，拖到目标通道机架的空白处。增加或删除通道后请再次保存，切换目标工程时请重新关联。
-- **单独拖入 Layer（源码版）**时，同样先按 `⌘S` 并关联目标，再将 Layer 卡片拖到通道机架的空白处。
+- **单独拖入 Layer** 时，同样先按 `⌘S` 并关联目标，再将 Layer 卡片拖到通道机架的空白处。每次拖入后，再次拖入 Layer 或带音源的 Pattern 前，请先在 FL 按 `⌘S`，让工具读到最新的通道数。
 - **只取音符**时，未关联目标可直接拖，已关联时按住 `⌥` 拖。单通道使用 `.fsc`，可放到钢琴卷帘窗，多通道使用分轨 `.mid`。两者都不带音源。
 - **采样器、乐器和自动化**默认拖出通道预设。按住 `⌥` 拖动音频卡片可取出原始采样。拖放本身无需辅助功能权限。
 - 如果 FL 没有接收混音台单轨，点预设卡片的文件夹图标，在 Finder 里定位 `.fst`，再从 Finder 拖入 FL。
 - 使用「发送到 FL」需要在「系统设置 → 隐私与安全性 → 辅助功能」授权。也可以用「合并到工程」生成独立的工程副本。
 
-> [!IMPORTANT]
-> Mac 版使用本地临时签名，未经 Apple Developer ID 签名和公证，首次启动可能被系统拦截。[两种架构的自动化测试](https://github.com/wuliluv/fl-transfer/actions/runs/52462451101) 已验证应用启动、拖放文件对象、原生文件窗口、路由新建与合并、收藏回读。Mac 用户已验证混音台单轨拖放。新版素材拖放和实时发送仍需在 Mac 版 FL Studio 里复测。
+[两种芯片的原生测试](https://github.com/wuliluv/fl-transfer/actions/runs/53099521982) 已验证 DMG 挂载、应用启动、拖放文件生成、Layer 关联、自动化预设、CoreMIDI 端口和收藏回读。测试机没有安装 FL Studio，尚未验证新版在 Mac 版 FL Studio 中实际接收拖放和恢复路由的效果。建议先用测试工程试拖。
 
 ## 混音台预设
 
@@ -85,11 +89,15 @@
 
 关闭 FL Transfer 后，助手停止处理路由，释放由本次会话独占的输入。应用不会关闭 FL 或用户原先运行的 loopMIDI。脚本和专用输入配置保留供下次使用。脚本位于 FL 用户数据目录下的 `Settings/Hardware/FLTransfer/device_FLTransfer.py`，不会改写其他控制器脚本或占用键盘。
 
-### macOS 预览版的路由
+### macOS 路由
 
-**Mac 路由检查**　把[无音频测试工程](https://github.com/wuliluv/fl-transfer/releases/download/v1.5.0-macos.2/FL-Transfer-Route-Check.flp)拖入 FL Transfer，「混音台 → 路由组合」应显示 **Drum Bus** 和 **Bass Bus** 两组。点 Snare 的「路由」，应能看到 Snare、Room 和 Drum Bus。Mac 版的「效果或路由」也会显示只参与发送、没有效果器的轨道。
+**直接拖入路由组合（实验性）**
 
-在 Mac 上，新建或合并后 Finder 会选中输出文件。请在 FL 里打开这份新文件查看连线。也可将组合卡片上的「拖到 Finder 保存为 .flp」拖到桌面，得到独立工程。要追加到已有工程，请点「合并到工程」。
+1. 启动 FL Transfer 和 FL Studio。助手通过系统的 CoreMIDI 创建专用输入，退出 FL Transfer 后会释放该输入。无需安装 loopMIDI 或 MCP。
+2. 如果助手未连接，请在 FL 的 MIDI 设置里刷新设备，启用输入 `FL Transfer`，控制器类型选 `FL Transfer Routes`。找不到脚本时，先保存工程，再重启 FL。
+3. 只打开一个目标工程，在「混音台 → 路由组合」按住「拖入 FL 混音台」，拖到一组连续空轨中的第一轨。**请避开 Master 和已有内容的轨道，导入会替换这些轨道的效果链和发送。** 检查连线与发送量后再保存。
+
+**不用助手导出工程**　将组合卡片上的「拖到 Finder 保存为 .flp」拖到桌面，可得到独立工程。也可以点「新建工程」或「合并到工程」，然后在 FL 里打开 Finder 选中的新文件查看连线。
 
 路由组合保留发送开关、发送量和零发送量的侧链。Mac 合并目标需采用新版 FL 的可扩展混音台格式，版本至少与来源相同，混音轨总数不能超过 500。遇到旧格式时，请先用新版 FL 另存目标工程。组合不包含来源的 Master 效果链、播放列表、自动化或声卡输入输出。
 
@@ -97,7 +105,7 @@
 
 ![本地收藏库，按混音台、路由组合、Pattern 和通道筛选](docs/web-favorites.png)
 
-点混音台卡片上的星标保存单轨，点组合页面的星标保存整组。在「我的收藏」里可直接拖出单轨。Windows 还可以按住已收藏的路由组合，直接拖到 FL 的连续空轨上。Pattern 和通道也可以从收藏打开。使用第三方效果器和采样时，目标电脑仍需安装兼容插件并能访问外部采样。
+点混音台卡片上的星标保存单轨，点组合页面的星标保存整组。在「我的收藏」里可直接拖出单轨。要拖出已收藏的路由组合，Windows 上按住组合卡片，Mac 上按住「拖到 FL」，再拖到 FL 的连续空轨上。Pattern 和通道也可以从收藏打开。使用第三方效果器和采样时，目标电脑仍需安装兼容插件并能访问外部采样。
 
 工程库只记录工程路径，打开前会检查原文件。同一工程反复打开不会生成工程副本。收藏会单独存入数据目录下的 `收藏/` 文件夹。常规拖放产生的临时文件会在正常退出时清理。
 
@@ -115,8 +123,8 @@
 | 试听采样或音频片段 | 在「全部素材」里单击波形播放，再点一次停止。点名称或底部信息仍可选中卡片，按住波形仍可拖动。支持直接试听 ZIP 里的音频，悬停在「未找到采样」上可查看原因和原路径 |
 | 找到一段旋律 | 进入「带音符」，按 `Ctrl + F` 搜索，用卡片上的音符缩略图核对 |
 | 拖入单个 Pattern（Windows） | 先在 FL 中保存目标工程。将样式卡片拖到 FL 窗口松手，音符会随对应的音源一起导入 |
-| 单独拖入 Layer（Windows 1.5.7 起） | 在「全部素材」或「不带音符」里搜 Layer 名或子通道名。将 Layer 卡片拖进 FL，子通道和关联会一起导入，不会新建 Pattern。多选后点「发送到 FL」，共用的子通道只加载一次 |
-| 复用自动化曲线（Windows） | 从卡片上的曲线缩略图和控制点数量找到对应片段，把「自动化」卡片拖到 FL 通道机架的空白处，或选中后点「发送到 FL」。导入后请重新关联要控制的参数 |
+| 单独拖入 Layer（1.5.7 起） | 在「全部素材」或「不带音符」里搜 Layer 名或子通道名。Mac 上先[关联目标工程](#macos)。将 Layer 卡片拖进 FL，子通道和关联会一起导入，不会新建 Pattern。多选后点「发送到 FL」，共用的子通道只加载一次 |
+| 复用自动化曲线 | 从卡片上的曲线缩略图和控制点数量找到对应片段，把「自动化」卡片拖到 FL 通道机架的空白处，或选中后点「发送到 FL」。导入后请重新关联要控制的参数 |
 | 复用多个 Pattern | 按住 `Ctrl` 或 `Shift` 逐个点选，再点「发送到 FL」。同一批 Pattern 只加载一次共用的音源 |
 | 复制单个采样或乐器 | 将通道卡片拖进 FL 窗口。目标电脑需要能找到相应采样或插件 |
 | 合并并保留原文件 | 选择素材，点「合并到工程」，选一份目标 `.flp`。合并结果另存为新文件 |
@@ -169,7 +177,7 @@ python -m pip install -r packaging/requirements-macos.txt
 python packaging/build_macos.py
 ```
 
-脚本会构建前端和 `.app`，打包后再解压，检查签名与架构，并启动应用测试。ZIP、SHA-256 和自检结果在 `release/` 下。也可在 [GitHub Actions](https://github.com/wuliluv/fl-transfer/actions/workflows/tests.yml) 手动运行工作流，同时构建 Apple 芯片和 Intel 两版。
+脚本会构建前端和 `.app`，挂载 DMG、解压 ZIP，检查签名与架构，并启动应用测试。DMG、ZIP、SHA-256 和自检结果在 `release/` 下。也可在 [GitHub Actions](https://github.com/wuliluv/fl-transfer/actions/workflows/tests.yml) 手动运行工作流，同时构建 Apple 芯片和 Intel 两版。[macOS 1.5.7 构建源码](https://github.com/wuliluv/fl-transfer/tree/8a947e41ab76ab3ef6792cdccbf021eb81baf8f7) 包含 Windows 版发布后补充的 Mac 适配。
 
 ## 命令行
 
