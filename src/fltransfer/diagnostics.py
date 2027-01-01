@@ -1,4 +1,4 @@
-"""A bounded local activity log shared by the Windows desktop host and its WebView."""
+"""A bounded local activity log shared by the desktop host and its WebView."""
 from __future__ import annotations
 
 import functools

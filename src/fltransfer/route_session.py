@@ -1,9 +1,10 @@
-"""Windows routing lifetime. One worker per real desktop window, never a resident service."""
+"""One routing worker per real desktop window, never a resident service."""
 from __future__ import annotations
 
 import json
 import os
 import secrets
+import sys
 import threading
 import time
 from pathlib import Path
@@ -19,7 +20,12 @@ class RouteSession:
         self.gate = threading.Lock()
         self.worker = threading.Thread(target=self._run, name="FL-Transfer-Routes", daemon=True)
         self.setup: threading.Thread | None = None
-        self.port = route_port.MidiPort()
+        self.mac = sys.platform == "darwin"
+        if self.mac:
+            from .macos_midi import MidiPort
+            self.port = MidiPort()
+        else:
+            self.port = route_port.MidiPort()
         self.state: dict = {"stage": "starting", "installed": False, "connected": False}
         self.folder: Path | None = None
         self.peer: Path | None = None
@@ -90,13 +96,17 @@ class RouteSession:
 
     def _claim(self) -> bool:
         """Don't let a second app overwrite the first one's live handshake or own its port."""
-        if os.name != "nt" or self._lease:
+        if self._lease or (os.name != "nt" and not self.mac):
             return True
-        import msvcrt
         handle = (self.folder / "route.lock").open("a+b")
         try:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            if self.mac:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError:
             handle.close()
             return False
@@ -169,7 +179,8 @@ class RouteSession:
             self.next_legacy = self.next_ping = self.acked = 0
             self.compatible = False
             self.began = time.monotonic()
-            self.port.tried = False
+            if not self.mac:
+                self.port.tried = False
             self.number = ""
             self.last_mode = ""
             self.peer = None
@@ -215,6 +226,14 @@ class RouteSession:
             return
         self.peer = None
         if self.stop.is_set():
+            return
+        if self.mac:
+            self.port.open()
+            if now - self.began > 7:
+                self._show("rescan", "在 FL 的 MIDI 设置里刷新设备，启用输入「FL Transfer」，"
+                           "控制器类型选「FL Transfer Routes」。若列表里没有该脚本，请保存工程并重启 FL。")
+            else:
+                self._show("connecting")
             return
         if not self.number:
             self.number = route_port.configure(pid)

@@ -38,15 +38,17 @@ function WindowButtons({ api, warn }: { api: Bridge | null; warn: (e: unknown) =
   useEffect(() => {
     if (api?.window_topmost) void api.window_topmost().then(setPinned).catch(warn);
   }, [api, warn]);
-  return <div className="window-buttons">
-    <button className="pin-toggle" title={pinned ? "取消置顶" : "窗口置顶"} aria-pressed={!!pinned}
+  const pin = <button className={mac ? "pin-toggle icon-btn" : "pin-toggle"} title={pinned ? "取消置顶" : "窗口置顶"} aria-pressed={!!pinned}
       disabled={pinned === undefined || changing} onClick={async () => {
         if (!api) return;
         setChanging(true);
         try { setPinned(await api.window_topmost(!pinned)); }
         catch (e) { warn(e); }
         finally { setChanging(false); }
-      }}><Icon name="pin" size={17} filled={pinned}/></button>
+      }}><Icon name="pin" size={17} filled={pinned}/></button>;
+  if (mac) return pin;
+  return <div className="window-buttons">
+    {pin}
     <button title="最小化" onClick={() => api?.window_minimize()}><Icon name="minimize" size={15}/></button>
     <button title={maxed ? "还原" : "最大化"} onClick={() => api?.window_toggle_maximize().then(v => setMaxed(v === "maximized"))}>
       <Icon name={maxed ? "restore" : "maximize"} size={15}/></button>
@@ -388,7 +390,7 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const ctrl = e.ctrlKey || e.metaKey;
-      if (!mac && ctrl && e.key.toLowerCase() === "l" && api) {
+      if (ctrl && e.key.toLowerCase() === "l" && api) {
         e.preventDefault(); setShowLogs(v => !v); return;
       }
       if (showLogs) return;
@@ -455,8 +457,8 @@ export default function App() {
       <div className={"title-space" + dragRegion}>
         {opened && <span className="title-project ellipsis" title={opened.path}>{opened.name}</span>}
       </div>
-      {!mac && api && <ReleaseButton api={api} say={say} run={run} disabled={blocked}/>}
-      {!mac && api && <button className="log-toggle" title="操作日志 (Ctrl+L)" onClick={() => setShowLogs(true)}>
+      {api && <ReleaseButton api={api} mac={mac} say={say} run={run} disabled={blocked}/>}
+      {api && <button className="log-toggle" title={mac ? "操作日志 (⌘L)" : "操作日志 (Ctrl+L)"} onClick={() => setShowLogs(true)}>
         <Icon name="journal" size={16}/>日志
       </button>}
       <button className="appearance icon-btn" aria-label="切换玻璃配色" disabled={!ready}
@@ -479,7 +481,7 @@ export default function App() {
           !mac && target.target ? "已连接 · " + target.target.name :
           !mac && target.needPath ? "待定位 · " + target.needPath : "FL Studio 已打开"}</span>
       </span>
-      {!mac && <WindowButtons api={api} warn={warn}/>}
+      <WindowButtons api={api} warn={warn}/>
     </header>
 
     {!ready ? <div className="loading">{notice?.text || "正在连接桌面窗口…"}</div> :
@@ -547,7 +549,7 @@ export default function App() {
             <small className="result-count">{q ? "匹配 " : "共 "}{resultCount} {mixer ? "条" : "项"}</small>
           </div>
           <div key={mixer ? (showRoutes ? "routes" + routeRoot : "inserts") : page} ref={scroller} className="scroller">
-            {!mac && api && ((mixer && showRoutes) ||
+            {api && ((mixer && showRoutes) ||
               (page === "favorites" && bookmarks.some(f => f.kind === "routes"))) &&
               <RouteHelper api={api}/>}
             {mixer && opened?.routingWarning && <p className="route-warning" role="alert">{opened.routingWarning}</p>}
@@ -593,13 +595,13 @@ export default function App() {
         <span className="ellipsis">{busy || notice?.text || hint}</span>
       </span>
       {resultFolder && notice && !busy && <button className="link" onClick={() => api?.reveal(resultFolder)}>打开文件夹</button>}
-      {!mac && api && !busy && notice?.kind === "warn" && <button className="link" onClick={() => setShowLogs(true)}>查看日志</button>}
+      {api && !busy && notice?.kind === "warn" && <button className="link" onClick={() => setShowLogs(true)}>查看日志</button>}
       {notice && !busy && <button className="icon-btn" title="关闭提示" onClick={() => setNotice(null)}><Icon name="close" size={13}/></button>}
       <div className="spacer"/>
       {!mac && target?.needPath && <button className="pick ellipsis" onClick={pickTarget} title={target.needPath}>指定 FL 当前工程的位置</button>}
       {mixer && !showRoutes && <span className="foot-note">.fst &nbsp; · &nbsp; 拖放会替换目标轨道的效果链</span>}
     </footer>}
-    {!mac && api && showLogs && <LogViewer api={api} close={() => setShowLogs(false)}/>}
+    {api && showLogs && <LogViewer api={api} close={() => setShowLogs(false)}/>}
     <div className="drag-preview" ref={preview} hidden>
       <Icon name="send" size={15}/><span className="ellipsis"/>
     </div>

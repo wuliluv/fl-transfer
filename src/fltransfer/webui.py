@@ -435,8 +435,11 @@ class Api:
 
     @diagnostics.action("路由", "拖入 FL 混音台")
     def drag_routes(self, path: str, key: str, saved: bool) -> dict:
-        if sys.platform != "win32":
-            return {"ok": False, "error": "路由直拖目前支持 Windows。"}
+        if sys.platform == "darwin":
+            if self._routes is None or not getattr(self._window, "_fl_drag", None):
+                return {"ok": False, "error": "Mac 路由助手尚未就绪。"}
+        elif sys.platform != "win32":
+            return {"ok": False, "error": "请在 Windows 或 macOS 桌面版中操作。"}
         if not self._insert_lock.acquire(blocking=False):
             return {"ok": False, "error": "请先结束上一次拖放。"}
         try:
@@ -456,14 +459,18 @@ class Api:
             self._insert_lock.release()
 
     def _drag_routes(self, path: str, key: str, saved: bool) -> dict:
-        hwnd, pid, _ = live.pattern_window()
+        # Native file drops and the FL controller do not need Accessibility or a shortcut.
+        window = macos.route_window if sys.platform == "darwin" else live.pattern_window
+        host = self._window._fl_drag if sys.platform == "darwin" else None
+        press = host.press if host else None
+        hwnd, pid, _ = window()
         peer = self._routes.require(pid) if self._routes else None
         raw, name = self._route_asset(path, key, saved)
         token = secrets.token_hex(6)
         payload, tracks = route_bridge.bundle(raw, token)
         diagnostics.write("路由", f"{name} · {len(tracks)} 轨 · {'收藏' if saved else key} · FL {pid}")
         with route_bridge.request(pid, token, tracks, folder=peer) as finish:
-            live.pattern_window(pid, hwnd)
+            window(pid, hwnd)
             if not saved and (self._source is None or self._source.path != path):
                 return {"ok": False, "cancelled": True}
             # Only FL's actual mixer drop target may receive a bundle. In particular,
@@ -479,10 +486,11 @@ class Api:
                 return released
 
             try:
-                accepted = native_drag.drag_file(self._window, target, allow_drop=allow_drop)
+                accepted = host.drag(target, press) if host else native_drag.drag_file(
+                    self._window, target, allow_drop=allow_drop)
                 if not (accepted or released):
                     return {"ok": False, "cancelled": True, "route": True}
-                live.pattern_window(pid, hwnd)
+                window(pid, hwnd)
                 reply = finish()
             finally:
                 try:
@@ -492,7 +500,8 @@ class Api:
                     pass  # A locked file is removed with the other session exports.
             if not reply:
                 raise TransferError("FL 未确认整组落点。请检查是否仍在加载插件或缺少连续空轨，若只导入了部分轨道，请先撤销。")
-            live.mark_unsure()
+            if not host:
+                live.mark_unsure()
             diagnostics.write("路由", f"已确认轨道 {reply['first']} 起 · {reply['count']} 轨 · "
                               f"{reply['links']} 条跨轨连线 · {reply['sidechains']} 条侧链")
             return {k: reply[k] for k in ("ok", "first", "count", "links", "sidechains")} | {"route": True}
@@ -586,6 +595,7 @@ class Api:
             raise TransferError("上次拖放后，请先在 FL 按 ⌘S 保存目标工程，再拖入 Layer 或带音源的 Pattern。")
         return target
 
+    @diagnostics.action("拖放", "拖出 Mac 素材")
     def drag_asset(self, path: str, key: str, target_path: str = "", alternate: bool = False,
                    saved: bool = False) -> dict:
         """Native file drag only. Never follow the pointer, send a shortcut or open a project."""
@@ -639,11 +649,15 @@ class Api:
         """Save the user's filtered selection as human-readable UTF-8."""
         if self._window is None or not text or len(text) > 2_000_000:
             return {"ok": False, "error": "请重新选择要导出的日志。"}
-        import webview
-
-        chosen = self._window.create_file_dialog(
-            webview.SAVE_DIALOG, allow_multiple=False, file_types=("文本文件 (*.txt)",),
-            save_filename=time.strftime("FL-Transfer-%Y%m%d-%H%M%S.txt"))
+        filename = time.strftime("FL-Transfer-%Y%m%d-%H%M%S.txt")
+        if sys.platform == "darwin":
+            from .macos_drag import project_dialog
+            chosen = project_dialog(self._window, filename=filename, title="导出当前筛选的日志。")
+        else:
+            import webview
+            chosen = self._window.create_file_dialog(
+                webview.SAVE_DIALOG, allow_multiple=False, file_types=("文本文件 (*.txt)",),
+                save_filename=filename)
         if not chosen:
             return {"ok": False, "cancelled": True}
         path = Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
@@ -950,7 +964,7 @@ class Api:
 
     def check_update(self) -> dict:
         # pywebview runs this bridge call on a worker, independently of FL.
-        result = updates.check()
+        result = updates.check_mac() if sys.platform == "darwin" else updates.check()
         if self._update_result:
             result["installed"] = self._update_result
             self._update_result = ""
@@ -1146,7 +1160,7 @@ def run_window(api: Api, *, check=None) -> int:
     scratch = tempfile.TemporaryDirectory(prefix="FLTransfer-drag-", ignore_cleanup_errors=True)
     export._session_root = Path(scratch.name)
     try:
-        if sys.platform == "win32" and check is None:
+        if sys.platform in ("win32", "darwin") and check is None:
             api._routes = route_session.RouteSession()
             api._routes.start()
         api._window = webview.create_window(
@@ -1179,7 +1193,7 @@ def run_window(api: Api, *, check=None) -> int:
 
 
 def main(initial: str = "", *, update_token: str = "") -> int:
-    if sys.platform == "win32":
+    if sys.platform in ("win32", "darwin"):
         diagnostics.start()
     try:
         return _launch(initial, update_token)

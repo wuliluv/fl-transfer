@@ -48,9 +48,10 @@ kbd { font:11px/1.5 -apple-system,"Segoe UI",sans-serif; white-space:nowrap; let
 .window-buttons button { width:38px; height:32px; border-radius:14px; color:#f2f8ff }
 .window-buttons button:hover { background:#ffffff25; color:white }
 .window-buttons button:last-child:hover { background:#c83e4a }
-.window-buttons .pin-toggle .icon { transform:rotate(35deg) }
-.window-buttons .pin-toggle[aria-pressed=true] { background:#d9eeff; color:#163761 }
-.window-buttons .pin-toggle[aria-pressed=true] .icon { transform:none }
+.titlebar .pin-toggle .icon { transform:rotate(35deg) }
+.titlebar .pin-toggle[aria-pressed=true] { background:#d9eeff; color:#163761 }
+.titlebar .pin-toggle[aria-pressed=true] .icon { transform:none }
+.titlebar > .pin-toggle { margin-right:8px; flex:none }
 .release-btn { flex:none; height:28px; padding:0 9px; border-radius:13px; color:var(--dim); font-size:12px; gap:5px; white-space:nowrap }
 .release-btn:hover { background:#ffffff20; color:white }
 .release-btn.available { color:#123756; background:#b8f4ea; font-weight:600; text-shadow:none }
@@ -307,6 +308,9 @@ aside.glass { background:#04194068 }
 .route-actions { gap:9px }
 .live-route,.live-route .route-drop { cursor:grab; touch-action:none; user-select:none }
 .live-route .route-drop { width:100%; height:37px; justify-content:center; gap:7px }
+.mac-route-drop { cursor:grab; touch-action:none }
+.route-card .mac-route-drop { min-height:37px; justify-content:center; gap:7px }
+.mac-route-drop:active { cursor:grabbing }
 .live-route:active,.live-route .route-drop:active,.live-route.native-pulling { cursor:grabbing }
 .route-helper { margin:0 2px 14px; padding:11px 15px; background:#061a3838; border:1px solid #d4f3ff20; border-radius:17px; font-size:12px }
 .route-helper > div { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap }

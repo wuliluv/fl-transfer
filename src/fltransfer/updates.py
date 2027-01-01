@@ -60,6 +60,37 @@ def check() -> dict:
     return result
 
 
+def check_mac() -> dict:
+    """Only offer published releases carrying a disk image for this Mac's CPU."""
+    import platform
+    result = {"current": __version__}
+    try:
+        headers = {"User-Agent": "FL-Transfer/" + __version__, "Accept": "application/vnd.github+json"}
+        request = Request(API.removesuffix("/latest") + "?per_page=20", headers=headers)
+        with urlopen(request, timeout=6) as response:
+            releases = json.loads(response.read(2 * 1024 * 1024))
+        if not isinstance(releases, list):
+            raise ValueError("Missing release list")
+        arch = platform.machine()
+        candidates = []
+        for release in releases:
+            if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+                continue
+            tag = release.get("tag_name")
+            match = _TAG.fullmatch(tag) if isinstance(tag, str) else None
+            if not match or not _newer(match[1]):
+                continue
+            filename = f"FL-Transfer-{match[1]}-macos-{arch}.dmg"
+            if any(isinstance(a, dict) and a.get("name") == filename and a.get("state") == "uploaded"
+                   for a in release.get("assets") or ()):
+                candidates.append((tuple(map(int, match[1].split("."))), tag))
+        if candidates:
+            result["available"] = max(candidates)[1]
+    except (OSError, HTTPException, ValueError, TypeError):
+        result["error"] = "暂时无法检查 Mac 更新，请稍后重试。"
+    return result
+
+
 def open_release(tag: str) -> bool:
     if not isinstance(tag, str) or not _TAG.fullmatch(tag):
         return False

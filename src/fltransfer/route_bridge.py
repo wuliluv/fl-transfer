@@ -1,4 +1,4 @@
-"""Windows live mixer bundles. FL imports the strips, its MIDI script remaps the sends."""
+"""Live mixer bundles. FL imports the strips, its MIDI script remaps the sends."""
 from __future__ import annotations
 
 import json
@@ -162,7 +162,7 @@ def _post(path: Path, pid: int, token: str, tracks: list[dict] | None) -> None:
 
 @contextmanager
 def request(pid: int, token: str, tracks: list[dict] | None = None, *, folder: Path | None = None):
-    """Reserve the controller, then publish the real job only after OLE returns.
+    """Reserve the controller, then publish the real job only after the native drag returns.
 
     FL can call OnIdle inside a plugin's loader. At that point all strip names
     may already be visible, but mixer setters can still be ignored or undone.

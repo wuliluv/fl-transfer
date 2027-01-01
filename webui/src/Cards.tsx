@@ -320,6 +320,7 @@ export function RouteCard({ group, source, disabled, star, useGroup, whole, api,
   const [expanded, setExpanded] = useState(false);
   const native = useNativeDrag(() => mac ? api.drag_asset(source, group.key, "", false, false) :
     api.drag_routes(source, group.key, false), report);
+  const mixerDrag = useNativeDrag(() => api.drag_routes(source, group.key, false), report);
   const labels = new Map(group.numbers.map((n, i) => [n, group.tracks[i]]));
   const links = group.links.filter(([, dest]) => dest !== 0);
   const sidechains = links.filter(([, , level]) => level === 0).length;
@@ -348,7 +349,10 @@ export function RouteCard({ group, source, disabled, star, useGroup, whole, api,
       {links.length > 4 && <button className="link" onClick={() => setExpanded(v => !v)}>
         {expanded ? "收起连线" : "查看其余 " + (links.length - 4) + " 条连线"}</button>}
     </div>
-    {mac ? <><button className="route-file" disabled={disabled} {...native.bind}
+    {mac ? <><button className="route-drop primary mac-route-drop" disabled={disabled} {...mixerDrag.bind}
+      title="助手连接后，按住拖到 FL 混音台的连续空轨，避开 Master">
+      <Icon name="drag" size={17}/>拖入 FL 混音台 · {group.tracks.length} 轨</button>
+    <button className="route-file" disabled={disabled} {...native.bind}
       title="按住拖到 Finder，生成独立工程。要加入现有工程，请用下方的合并按钮。"
       onClick={e => { if (!e.detail || !native.moved.current) useGroup(source, group.key, false, false); }}>
       <Icon name="export" size={15}/>拖到 Finder 保存为 .flp</button>
@@ -371,6 +375,7 @@ export function FavoriteRow({ item, api, disabled, useGroup, remove, open, repor
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
   const [pulling, setPulling] = useState(false);
   const single = item.kind === "mixer", group = item.kind === "routes";
+  const mixerDrag = useNativeDrag(() => api.drag_routes(item.path, item.key, true), report);
   const draggable = single || group;
   const moved = useRef(false);
   const locked = disabled || !item.exists || pulling;
@@ -404,6 +409,8 @@ export function FavoriteRow({ item, api, disabled, useGroup, remove, open, repor
       {!single && !group && <Icon name="next" size={14}/>}
     </button>
     {group && mac && <div className="fav-actions">
+      <button className="secondary mac-route-drop" disabled={locked} {...mixerDrag.bind}
+        title="拖到 FL 混音台的连续空轨"><Icon name="drag" size={15}/>拖到 FL</button>
       <button className="secondary" disabled={locked} onClick={() => useGroup(item.path, item.key, true, false)}>新建工程</button>
       <button className="primary" disabled={locked} onClick={() => useGroup(item.path, item.key, true, true)}>合并到工程</button>
     </div>}

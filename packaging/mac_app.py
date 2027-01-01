@@ -10,7 +10,8 @@ import time
 import traceback
 from pathlib import Path
 
-from fltransfer import __version__, flp, macos, presets, routing, storage, webui
+from fltransfer import (__version__, diagnostics, flp, macos, macos_midi, presets, route_bridge,
+                        routing, storage, webui)
 
 
 def inspect_native(window, preset: Path, screenshot: Path) -> dict:
@@ -57,6 +58,7 @@ def inspect_native(window, preset: Path, screenshot: Path) -> dict:
                 and mask(None, kit.NSDraggingContextOutsideApplication) == kit.NSDragOperationCopy
                 and mask(None, kit.NSDraggingContextWithinApplication) == kit.NSDragOperationNone)
             state["native_controls"] = not window.native.standardWindowButton_(kit.NSWindowCloseButton).isHidden()
+            state["floating"] = window.native.level() > kit.NSNormalWindowLevel
             view.takeSnapshotWithConfiguration_completionHandler_(None, snapshot)
         except Exception:
             state["native_error"] = traceback.format_exc()
@@ -144,6 +146,23 @@ def exercise_routes(api, window, root: Path, fixture: Path, info: dict):
                                and files[2].read_bytes().startswith(b"MThd")
                                and routing.Graph(flp.Project.load(files[3])).edges[1] == {2: 0, 3: None}
                                and flp.Project.load(files[4]).format == 32)
+        # Layer links must address the saved destination and never silently reuse a stale count.
+        target = root / "Layer destination.flp"
+        target.write_bytes(original)
+        api._mac_link = str(target)
+        unlinked = api.drag_asset(src.path, "c9")
+        layer = api.drag_asset(src.path, "c9", str(target))
+        if not layer.get("ok"):
+            raise RuntimeError(str(layer))
+        payload = flp.Project.load(files[-1])
+        offset = flp.Project.load(target).n_channels
+        stale = api.drag_asset(src.path, "c9", str(target))
+        info["layer_drag"] = (not unlinked["ok"] and "⌘S" in stale.get("error", "")
+                              and not payload.patterns() and payload.format == 32
+                              and [c["name"] for c in payload.channels()] == ["Bass", "Keys", "Keys Layer"]
+                              and payload.channels()[-1]["children"] == [offset + 1, offset])
+        automation = api.drag_asset(src.path, "c10")
+        info["automation_drag"] = automation["ok"] and flp.Project.load(files[-1]).channels()[0]["type"] == 5
         info["drag_url_count"] = check_file_urls(files)
         # Exercise the new drag call from WKWebView itself, with no active mouse press.
         # It must cancel without trying any alternate handoff.
@@ -198,6 +217,7 @@ def selftest(report: Path, project: Path) -> int:
     # Never touch a real user's library, even when running this diagnostic locally.
     normal_directory = storage.directory
     storage.directory = lambda: Path(profile.name)
+    diagnostics.start()
     api = webui.Api()
 
     def inspect(window):
@@ -221,6 +241,25 @@ def selftest(report: Path, project: Path) -> int:
                     break
                 time.sleep(.1)
             info.update(view or {})
+            info["layer_card"] = bool(window.evaluate_js("""(() => {
+                const card = document.querySelector('[data-key="c9"]');
+                const auto = document.querySelector('[data-key="c10"]');
+                return card?.innerText.includes('2 个子通道') && card?.innerText.includes('Keys')
+                  && !card.querySelector('.clip-select').disabled && auto?.innerText.includes('3 个控制点');
+            })()"""))
+            window.run_js("document.querySelector('.log-toggle')?.click()")
+            for _ in range(60):
+                if window.evaluate_js("!!document.querySelector('dialog[open] .log-entry')"):
+                    info["logs"] = True
+                    break
+                time.sleep(.1)
+            window.run_js("document.querySelector('.log-head button:last-child')?.click()")
+            window.run_js("document.querySelector('.pin-toggle')?.click()")
+            for _ in range(60):
+                if window.evaluate_js("document.querySelector('.pin-toggle')?.getAttribute('aria-pressed') === 'true'"):
+                    info["pinned"] = True
+                    break
+                time.sleep(.1)
             window.run_js("""document.querySelector('button[title="混音台"]')?.click()""")
             for _ in range(60):
                 if window.evaluate_js("document.querySelectorAll('.insert').length"):
@@ -234,6 +273,7 @@ def selftest(report: Path, project: Path) -> int:
             info["format"] = flp.Project.load(preset).format
             info["no_press_cancelled"] = api.drag_insert(1, api._source.path).get("cancelled", False)
             info.update(inspect_native(window, preset, report.with_suffix(".png")))
+            window.run_js("document.querySelector('.pin-toggle')?.click()")
             src = api._source
             prepared = presets.prepared(src)
             info["route_groups"] = len(prepared.groups)
@@ -256,8 +296,11 @@ def selftest(report: Path, project: Path) -> int:
                     break
                 time.sleep(.1)
             info["route_rows"] = window.evaluate_js("document.querySelectorAll('.route-line').length")
+            info["live_button"] = window.evaluate_js("!!document.querySelector('.route-card .mac-route-drop')")
             exercise_routes(api, window, Path(profile.name), fixture_copy, info)
             checks = ("native_panels", "route_buttons", "asset_drags", "drag_url_count",
+                      "layer_card", "layer_drag", "automation_drag", "logs", "pinned", "floating",
+                      "route_helper", "coremidi", "live_button", "web_drag_cancel",
                       "frozen", "mac", "bridge", "icon", "wallpaper", "native_drag", "native_controls",
                       "file_url", "no_press_cancelled", "screenshot", "cards", "inserts", "slots",
                       "routing", "route_groups", "route_rows", "favorite_cancelled")
@@ -272,6 +315,15 @@ def selftest(report: Path, project: Path) -> int:
             window.destroy()
 
     try:
+        controller = route_bridge.controller_source(storage.directory())
+        compile(controller, route_bridge.DEVICE, "exec")
+        info["route_helper"] = controller.startswith(route_bridge.SIGNATURE)
+        port = macos_midi.MidiPort()
+        try:
+            info["coremidi"] = port.open() == "available" and port.visible()
+        finally:
+            port.close()
+        info["coremidi"] = info["coremidi"] and not port.source.value and not port.client.value
         opened = api.open(str(project.resolve(strict=True)))
         if not opened.get("ok"):
             raise RuntimeError(opened.get("error"))

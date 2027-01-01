@@ -5,6 +5,7 @@ import Icon, { Brand } from "./Icon";
 
 type Props = {
   api: Bridge;
+  mac: boolean;
   disabled: boolean;
   say: (text: string, kind?: "info" | "ok" | "warn") => void;
   run: (message: string, action: () => Promise<void>) => Promise<void>;
@@ -61,7 +62,7 @@ function ProgressDialog({ api, current, tag }: { api: Bridge; current: string; t
   </dialog>, document.body);
 }
 
-export default function ReleaseButton({ api, disabled, say, run }: Props) {
+export default function ReleaseButton({ api, mac, disabled, say, run }: Props) {
   const [release, setRelease] = useState<Release>();
   const [installing, setInstalling] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -93,10 +94,17 @@ export default function ReleaseButton({ api, disabled, say, run }: Props) {
   }, [check]);
 
   const tag = release?.available;
-  const label = tag ? "下载并安装 " + tag + "，完成后自动重启 FL Transfer" : checking ? "正在检查更新" : "检查更新";
+  const label = tag ? (mac ? "打开 " + tag + " 的 Mac 下载页" : "下载并安装 " + tag + "，完成后自动重启 FL Transfer") :
+    checking ? "正在检查更新" : "检查更新";
   const click = () => {
     if (pending.current || disabled) return;
     if (!tag) { void check(true); return; }
+    if (mac) {
+      void run("正在打开 Mac 下载页…", async () => {
+        if (!await api.open_release(tag)) say("无法打开下载页，请前往 GitHub Releases。", "warn");
+      });
+      return;
+    }
     void run("正在更新 FL Transfer…", async () => {
       pending.current = true;
       setInstalling(true);

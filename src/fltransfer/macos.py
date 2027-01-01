@@ -163,6 +163,19 @@ def fl_windows() -> list[tuple[int, int, str]]:
     return result
 
 
+def route_window(pid: int | None = None, hwnd: int | None = None) -> tuple[int, int, str]:
+    """Keep a controller drag bound to one FL process, even without an AX document."""
+    found = fl_windows()
+    if not found:
+        raise RuntimeError("请先打开 FL Studio。")
+    if len(found) != 1:
+        raise RuntimeError("请只保留接收路由的 FL Studio 实例。")
+    current = found[0]
+    if (pid and pid != current[1]) or (hwnd and hwnd != current[0]) or fl_blocked(current[1]):
+        raise RuntimeError("FL 窗口已切换或正在显示对话框，请回到目标工程重试。")
+    return current
+
+
 def follow_pointer(stop, threshold: int):
     """Observe an existing press without stealing focus or synthesizing mouse events."""
     event = _pyobjc("AppKit", "NSEvent")[0]

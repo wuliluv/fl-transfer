@@ -118,6 +118,8 @@ def project_panel(*, saving: bool, filename: str = "", allow_zip: bool = False):
         panel.setCanChooseFiles_(True)
         panel.setAllowsMultipleSelection_(False)
     extensions = ("flp", "zip") if allow_zip and not saving else ("flp",)
+    if saving and filename.lower().endswith(".txt"):
+        extensions = ("txt",)
     types = [UTType.typeWithFilenameExtension_(ext) for ext in extensions]
     if all(types):
         panel.setAllowedContentTypes_(types)

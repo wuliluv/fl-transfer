@@ -1,4 +1,6 @@
 """Regression coverage for Mac drags, saved target numbering and route file actions."""
+import io
+import json
 import os
 import sys
 import tempfile
@@ -9,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from fltransfer import export, flp, live, macos, model, routing, storage, webui
+from fltransfer import export, flp, live, macos, model, route_bridge, route_session, routing, storage, updates, webui
 from test_routing_library import make_project
 from test_transfer import channel, layered_source, note, project
 
@@ -184,6 +186,48 @@ class MacAssetsTest(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.dest.read_bytes(), original)
         self.assertEqual(flp.Project.load(result["path"]).n_channels, 3)
+
+    def test_mac_release_filter_ignores_windows_only_versions_and_other_architectures(self):
+        def release(version, arch, **flags):
+            name = f"FL-Transfer-{version}-macos-{arch}.dmg"
+            return {"tag_name": "v" + version, "assets": [{"name": name, "state": "uploaded"}], **flags}
+        rows = [{"tag_name": "v10.1.0", "assets": [{"name": "setup.exe"}]},
+                release("3.0.0", "x86_64"), release("2.8.0", "arm64", prerelease=True),
+                release("2.3.0", "arm64", draft=True), release("1.5.9", "arm64"), release("1.5.10", "arm64")]
+        with patch.object(updates, "__version__", "1.5.7"), patch("platform.machine", return_value="arm64"), \
+                patch.object(updates, "urlopen", side_effect=[io.BytesIO(json.dumps(rows).encode()), io.BytesIO(b"[]")]):
+            self.assertEqual(self.api.check_update(), {"current": "1.5.7", "available": "v1.5.10"})
+            self.assertEqual(self.api.check_update(), {"current": "1.5.7"})
+
+    def test_mac_log_export_uses_native_text_sheet_and_preserves_existing_files(self):
+        self.dialog.return_value = self.root / "操作记录.txt"
+        self.assertTrue(self.api.export_logs("Layer 测试")["ok"])
+        self.assertTrue(self.dialog.call_args.kwargs["filename"].endswith(".txt"))
+        self.assertFalse(self.api.export_logs("不要覆盖")["ok"])
+        self.assertEqual(self.dialog.return_value.read_text("utf-8-sig"), "Layer 测试")
+
+    def test_mac_session_waits_for_fl_uses_only_its_own_port_and_releases_it(self):
+        session = route_session.RouteSession()
+        self.addCleanup(session.close)
+        port = session.port = Mock()
+        with patch.object(route_bridge, "hardware", return_value=self.root / "Hardware"), \
+                patch.object(live, "fl_blocked", return_value=False), patch.object(session, "_claim", return_value=True), \
+                patch.object(route_session.route_port, "configure", side_effect=AssertionError):
+            session._step()
+            self.assertEqual(session.status()["stage"], "waiting")
+            port.open.assert_not_called()
+            self.windows.return_value = [(21, 21, "FL Studio")]
+            session._step()
+            port.open.assert_called_once()
+            self.assertFalse(session.status()["connected"])
+            (session.folder / "ft-online.json").write_text(json.dumps({"token": session.token, "pid": 21}))
+            session._step()
+            self.assertEqual(session.require(21), session.folder)
+            self.windows.return_value = []
+            session._step()
+            port.close.assert_called_once()
+            self.assertFalse(session.status()["connected"])
+            self.assertFalse(list(session.folder.glob("ft-*.json")))
 
     def test_titles_keep_the_project_name(self):
         for title in ("工程 1.flp — FL Studio 2026", "FL Studio 2026 – 工程 1.flp", "*工程 1.flp"):

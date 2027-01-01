@@ -204,6 +204,52 @@ class MidiRoutes(unittest.TestCase):
         self.assertEqual(self.names[4:7], ["Track 1", "Track 2", "Track 3"])
         self.assertFalse(any(self.folder.glob("ft-*.json")))
 
+    def test_mac_controller_only_rewires_recognized_strips_after_native_acceptance(self):
+        from fltransfer import macos, route_session
+        api = webui.Api()
+        api._source = model.Source(self.path)
+        host = api._window = Mock()
+        host._fl_drag.press = 37
+        session = api._routes = route_session.RouteSession()
+        self.addCleanup(session.close)
+        session.peer = self.folder
+        session.pid = os.getpid()
+        session.state = {"connected": True, "pid": session.pid, "stage": "ready"}
+        wait = bridge.wait
+
+        def pump(folder, pid, token, timeout, *, armed=False):
+            for _ in range(8):
+                self.device_code["_ft_poll"]()
+                reply = wait(folder, pid, token, 0, armed=armed)
+                if reply:
+                    return reply
+            self.fail("No controller reply")
+
+        def drop(file, press):
+            self.assertEqual(press, 37)
+            self.assertTrue(bridge._read(self.folder / "ft-request.json")["probe"])
+            self.names[4:7] = [e.text() for e in flp.Project.load(file).events if e.id == 204]
+            self.m.setRouteTo.assert_not_called()
+            return True
+
+        with patch.object(sys, "platform", "darwin"), patch.object(macos, "accessibility", return_value=False), \
+                patch.object(macos, "fl_windows", return_value=[(session.pid, session.pid, "FL Studio")]) as wins, \
+                patch.object(bridge, "wait", side_effect=pump), patch.object(native_drag, "drag_file", side_effect=AssertionError), \
+                patch.object(live, "send", side_effect=AssertionError):
+            host._fl_drag.drag.return_value = False
+            self.assertTrue(api.drag_routes(str(self.path), "r1", False)["cancelled"])
+            self.m.setRouteTo.assert_not_called()
+            host._fl_drag.drag.side_effect = drop
+            result = api.drag_routes(str(self.path), "r1", False)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((result["first"], result["links"], result["sidechains"]), (4, 3, 1))
+            self.assertEqual(self.cables[4, 5], 0)
+            self.assertEqual(self.names[4:7], ["Track 1", "Track 2", "Track 3"])
+            wins.return_value = [(12, 12, "Other FL")]
+            self.assertFalse(api.drag_routes(str(self.path), "r1", False)["ok"])
+            self.assertEqual(host._fl_drag.drag.call_count, 2)
+            self.assertFalse(any(self.folder.glob("ft-*.json")))
+
     def test_unrelated_controller_not_overwritten(self):
         self.assertEqual(bridge.installed(), [self.folder])
         self.device.write_bytes(b"# name=Someone else")

@@ -52,6 +52,7 @@ jobs:
       - name: Test macOS integration, routing and local favorites
         run: |
           python -m unittest discover -s tests -p 'test_macos*.py'
+          PYTHONPATH=src:tests python -m unittest test_route_bridge.MidiRoutes.test_mac_controller_only_rewires_recognized_strips_after_native_acceptance
           PYTHONPATH=src python -m unittest discover -s tests -p test_mixer.py
           python -m unittest discover -s tests -p test_webui.py
           python -m unittest discover -s tests -p test_insert_drag.py
@@ -74,6 +75,7 @@ jobs:
           name: macOS-${{ matrix.arch }}
           path: |
             release/*.zip
+            release/*.dmg
             release/*.sha256
             release/smoke-*
           retention-days: 14

@@ -58,7 +58,8 @@ export default function LogViewer({ api, close }: { api: Bridge; close: () => vo
         setMessage(result.error || "");
         return;
       }
-      const text = "FL Transfer " + data!.version + " · Windows\n" + rows.slice().reverse().map(line).join("\n");
+      const platform = /^Mac/.test(navigator.platform) ? "macOS" : "Windows";
+      const text = "FL Transfer " + data!.version + " · " + platform + "\n" + rows.slice().reverse().map(line).join("\n");
       if (action === "copy") {
         await copyText(dialog.current!, text);
         setMessage("已复制 " + rows.length + " 条日志");

@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,6 @@ from build import HERE, NAME, RELEASE, ROOT, WEBUI, __version__, build_webui
 
 ARCH = platform.machine()
 BUNDLE_ID = "com.wuliluv.fltransfer"
-PREVIEW = 2
 
 
 def run(*args, **kwargs):
@@ -47,15 +47,16 @@ def build(stage: Path) -> Path:
         "--icon", HERE / "icon.icns", "--osx-bundle-identifier", BUNDLE_ID,
         "--paths", ROOT / "src", "--distpath", stage / "dist", "--workpath", stage / "work",
         "--specpath", stage, "--add-data", f"{WEBUI / 'dist'}:webui",
+        "--add-data", f"{ROOT / 'src/fltransfer/device_FLTransfer.py'}:fltransfer",
         "--add-data", f"{license_file}:.", "--hidden-import", "webview.platforms.cocoa",
         "--hidden-import", "ApplicationServices", "--hidden-import", "Quartz",
         "--hidden-import", "UniformTypeIdentifiers", "--exclude-module", "tkinter", HERE / "mac_app.py")
     app = stage / "dist" / f"{NAME}.app"
     plist = app / "Contents" / "Info.plist"
     info = plistlib.loads(plist.read_bytes())
-    info.update(CFBundleShortVersionString=__version__, CFBundleVersion=f"{__version__.replace('.', '')}{PREVIEW:02d}",
+    info.update(CFBundleShortVersionString=__version__, CFBundleVersion=__version__.replace(".", "") + "00",
                 CFBundleDisplayName=NAME, LSMinimumSystemVersion="14.0", NSHighResolutionCapable=True,
-                NSDocumentsFolderUsageDescription="打开你选择的 FL Studio 工程和关联采样。")
+                NSDocumentsFolderUsageDescription="读取所选工程和关联采样，并在 FL Studio 用户目录中准备路由助手。")
     plist.write_bytes(plistlib.dumps(info))
     # PyInstaller signs the native dependencies during collection. Reseal the updated bundle.
     run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
@@ -68,7 +69,7 @@ def sample(path: Path):
     sys.path.insert(0, str(ROOT / "tests"))
     from test_mixer import block
     from test_routing_library import make_project
-    from test_transfer import channel, note, project
+    from test_transfer import Event, W, channel, note, project
     from fltransfer import mixer
 
     tracks = [
@@ -78,8 +79,12 @@ def sample(path: Path):
         ("Vocal", ["Pitcher", "Fruity Compressor"]), ("Reverb", ["Fruity Reeverb 2"]),
         ("Delay", ["Fruity Delay 3"]), ("Bus", ["Fruity Balance"]),
     ]
-    source = project([channel(i, name, kind=2, insert=i+1) for i, (name, _) in enumerate(tracks[1:])],
-                     {1: ("Keys", [note(0, 2)]), 2: ("Bass + Keys", [note(0, 1), note(96, 2)])})
+    channels = [channel(i, name, kind=2, insert=i+1) for i, (name, _) in enumerate(tracks[1:])]
+    channels.append(channel(9, "Keys Layer", kind=3, extra=[Event(94, W(2)), Event(94, W(1))]))
+    curve = bytes(9) + struct.pack("<III", 4, 2, 3) + b"".join(
+        struct.pack("<ddfH2x", *row) for row in [(0, .2, 0, 0), (1, .95, .2, 0), (1, .1, 0, 9)])
+    channels.append(channel(10, "Filter cutoff", kind=5, extra=[Event(234, curve)]))
+    source = project(channels, {1: ("Keys", [note(0, 2)]), 2: ("Bass + Keys", [note(0, 1), note(96, 2)])})
     source_mixer = make_project([{7: 0, 9: None}, {9: None}, {7: 3200, 8: 5100}, {7: 9200},
                                  {8: 7700}, {7: 4900}, {9: None}, {9: None}, {0: None}])
     blocks = mixer.tracks(source_mixer)
@@ -118,6 +123,27 @@ def verify_archive(archive: Path, stage: Path):
     run("codesign", "--verify", "--deep", "--strict", app)
 
 
+def disk_image(stage: Path, payload: Path, name: str) -> Path:
+    """The image and ZIP contain the same tested, sealed .app."""
+    image = stage / (name + ".dmg")
+    (payload / "Applications").symlink_to("/Applications", target_is_directory=True)
+    run("hdiutil", "create", "-volname", NAME, "-srcfolder", payload, "-fs", "HFS+",
+        "-format", "UDZO", "-ov", image)
+    run("hdiutil", "verify", image)
+    mount = stage / "Mounted"
+    mount.mkdir()
+    run("hdiutil", "attach", "-noautoopen", "-nobrowse", "-readonly", "-mountpoint", mount, image)
+    try:
+        app = mount / f"{NAME}.app"
+        if os.readlink(mount / "Applications") != "/Applications" or not (mount / "macOS 使用说明.txt").is_file():
+            raise RuntimeError("Disk image is missing its install shortcut or guide")
+        run("codesign", "--verify", "--deep", "--strict", app)
+        run("lipo", app / "Contents/MacOS" / NAME, "-verify_arch", ARCH)
+    finally:
+        run("hdiutil", "detach", mount)
+    return image
+
+
 def main():
     if sys.platform != "darwin" or ARCH not in ("arm64", "x86_64"):
         raise SystemExit("Run this build on an Apple Silicon or Intel Mac.")
@@ -130,12 +156,15 @@ def main():
         payload.mkdir()
         app = app.rename(payload / app.name)
         shutil.copyfile(HERE / "USER_GUIDE_MAC.txt", payload / "macOS 使用说明.txt")
-        archive = stage / f"FL-Transfer-{__version__}-macos-{ARCH}-preview{PREVIEW}.zip"
+        name = f"FL-Transfer-{__version__}-macos-{ARCH}"
+        archive = stage / (name + ".zip")
         run("ditto", "-c", "-k", "--sequesterRsrc", payload, archive)
         verify_archive(archive, stage)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        (RELEASE / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
-        shutil.copyfile(archive, RELEASE / archive.name)
+        image = disk_image(stage, payload, name)
+        for package in (archive, image):
+            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            (RELEASE / (package.name + ".sha256")).write_text(f"{digest}  {package.name}\n", encoding="utf-8")
+            shutil.copyfile(package, RELEASE / package.name)
 
 
 if __name__ == "__main__":
